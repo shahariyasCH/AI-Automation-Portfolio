@@ -1,0 +1,505 @@
+{
+  "name": "Symphony Insta-FB Bot",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "symphonyinstafb",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "id": "9f9f3bae-1211-41ae-8737-16e6fbe8fc4a",
+      "name": "Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [
+        0,
+        384
+      ],
+      "webhookId": "a6acff86-1cb7-5c52-8a81-b5655aa6cd87"
+    },
+    {
+      "parameters": {
+        "jsCode": "const staticData = $getWorkflowStaticData('global');\nconst body = $input.first().json.body;\nconst phone = body.phone || body.uid || 'unknown';\n// Unique part: full message text, or the LAST 60 chars of the audio URL (unique UUID filename is at the END of Wasabi URLs)\nconst raw = body.message || body.audio_url || '';\nconst uniquePart = raw.length > 60 ? raw.slice(-60) : raw;\n// 5-second time bucket so genuine repeats (hi, ok, thanks) are allowed; only near-instant double-fires are caught\nconst msgKey = phone + '_' + uniquePart + '_' + Math.floor(Date.now() / 5000);\n// Reset if a previous workflow version left staticData.processed as an object instead of an array\nif (!Array.isArray(staticData.processed)) staticData.processed = [];\nif (staticData.processed.includes(msgKey)) return [];\nstaticData.processed.push(msgKey);\nif (staticData.processed.length > 200) staticData.processed.shift();\nreturn [$input.first()];"
+      },
+      "id": "4738427c-e7ee-4680-b894-be42f8d0c00b",
+      "name": "Deduplication",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        288,
+        384
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 1
+          },
+          "conditions": [
+            {
+              "id": "rpm-check",
+              "leftValue": "={{ $json.rpmSafe }}",
+              "operator": {
+                "type": "boolean",
+                "operation": "equals"
+              },
+              "rightValue": true
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "12992ac4-81c3-42fe-a11a-833f662b40da",
+      "name": "RPM Safe?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        672,
+        384
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "has-audio",
+              "leftValue": "={{ ($json.audio_url || '').toLowerCase().split('?')[0] }}",
+              "operator": {
+                "operation": "regex",
+                "type": "string"
+              },
+              "rightValue": "\\.(oga|ogg|aac|wav|mp3|m4a|mp4|opus|amr|3gp)$"
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "898bf25d-629a-4c17-9ba2-5a8df771b08e",
+      "name": "Voice or Text?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        896,
+        288
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const ctx = $('RPM Guard + Context Builder').first().json;\nconst audioUrl = ctx.audio_url;\nlet buf;\ntry {\n  buf = Buffer.from(await this.helpers.httpRequest({ method: 'GET', url: audioUrl, encoding: 'arraybuffer' }));\n} catch (e) {\n  throw new Error('Failed to download audio: ' + e.message);\n}\nreturn [{\n  json: { phone: ctx.phone, name: ctx.name, productContext: ctx.productContext, companyInfo: ctx.companyInfo, leadSummary: ctx.leadSummary, willTriggerLead: ctx.willTriggerLead },\n  binary: { data: await this.helpers.prepareBinaryData(buf, 'voice.mp4', 'audio/mp4') }\n}];"
+      },
+      "id": "63de4616-4745-4980-8155-6f685c4afa35",
+      "name": "Download Audio",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1120,
+        96
+      ]
+    },
+    {
+      "parameters": {
+        "resource": "audio",
+        "source": {
+          "sourceType": "binary",
+          "binaryProperty": "data"
+        },
+        "advancedOptions": {}
+      },
+      "id": "74e0b3ef-fef8-43bc-95ed-d62b9a88ab48",
+      "name": "Convert to MP3",
+      "type": "n8n-nodes-mediafx.mediaFX",
+      "typeVersion": 1,
+      "position": [
+        1344,
+        96
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const staticData = $getWorkflowStaticData('global');\nconst ctx = $('RPM Guard + Context Builder').first().json;\nconst GEMINI_KEY = ctx.geminiKey;\nconst MODEL = 'gemini-3.1-flash-lite';\nconst phone = ctx.phone; const name = ctx.name || '';\nconst systemPrompt = ctx.systemPrompt;\nif (!staticData.chatHistory) staticData.chatHistory = {};\nif (!staticData.chatHistory[phone]) staticData.chatHistory[phone] = [];\nconst history = staticData.chatHistory[phone];\nconst mp3 = await this.helpers.getBinaryDataBuffer(0, 'data');\nconst audioBase64 = mp3.toString('base64');\nconst contents = [...history];\ncontents.push({ role: 'user', parts: [ { inline_data: { mime_type: 'audio/mpeg', data: audioBase64 } }, { text: 'Listen carefully to this voice message. Understand exactly what the customer is saying. Identify the language and reply in the same language and style. Do not translate or explain the transcription.' } ] });\nlet reply = '';\nconst response = await this.helpers.httpRequest({ method: 'POST', url: 'https://generativelanguage.googleapis.com/v1beta/models/' + MODEL + ':generateContent?key=' + GEMINI_KEY, headers: { 'Content-Type': 'application/json' }, body: { system_instruction: { parts: [ { text: systemPrompt } ] }, contents: contents, generation_config: { temperature: 0.4, max_output_tokens: 1024, thinking_config: { thinking_level: 'minimal' } } }, json: true });\nif (response && response.candidates && response.candidates[0] && response.candidates[0].content && response.candidates[0].content.parts) { reply = response.candidates[0].content.parts.map(p => p.text || '').join('').trim(); }\nif (!reply) { throw new Error('Gemini returned an empty response'); }\nhistory.push({ role: 'user', parts: [ { text: '[Voice message]' } ] });\nhistory.push({ role: 'model', parts: [ { text: reply } ] });\nif (history.length > 12) history.splice(0, 2);\nstaticData.chatHistory[phone] = history;\nreturn [{ json: { output: reply, phone, name } }];"
+      },
+      "id": "d0dca122-45a8-4342-9792-1ac16c37e055",
+      "name": "Gemini Agent (Voice)",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1568,
+        96
+      ],
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 5000,
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "const staticData = $getWorkflowStaticData('global');\nconst ctx = $('RPM Guard + Context Builder').first().json;\nconst GEMINI_KEY = ctx.geminiKey;\nconst MODEL = 'gemini-3.1-flash-lite';\nconst phone = ctx.phone; const name = ctx.name || '';\nconst message = ctx.message || '';\nconst systemPrompt = ctx.systemPrompt;\nif (!staticData.chatHistory) staticData.chatHistory = {};\nif (!staticData.chatHistory[phone]) staticData.chatHistory[phone] = [];\nconst history = staticData.chatHistory[phone];\nconst contents = [...history];\ncontents.push({ role: 'user', parts: [ { text: message } ] });\nlet reply = '';\nconst response = await this.helpers.httpRequest({ method: 'POST', url: 'https://generativelanguage.googleapis.com/v1beta/models/' + MODEL + ':generateContent?key=' + GEMINI_KEY, headers: { 'Content-Type': 'application/json' }, body: { system_instruction: { parts: [ { text: systemPrompt } ] }, contents: contents, generation_config: { temperature: 0.4, max_output_tokens: 1024, thinking_config: { thinking_level: 'minimal' } } }, json: true });\nif (response && response.candidates && response.candidates[0] && response.candidates[0].content && response.candidates[0].content.parts) { reply = response.candidates[0].content.parts.map(p => p.text || '').join('').trim(); }\nif (!reply) { throw new Error('Gemini returned an empty response'); }\nhistory.push({ role: 'user', parts: [ { text: message } ] });\nhistory.push({ role: 'model', parts: [ { text: reply } ] });\nif (history.length > 12) history.splice(0, 2);\nstaticData.chatHistory[phone] = history;\nreturn [{ json: { output: reply, phone, name } }];"
+      },
+      "id": "b638a21c-1d33-4d8f-936d-2e5acfc8286b",
+      "name": "Gemini Agent (Text)",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1120,
+        480
+      ],
+      "retryOnFail": true,
+      "maxTries": 2,
+      "waitBetweenTries": 5000,
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={ \"reply\": \"We are experiencing high traffic right now. Sorry for the wait — please try again in a few seconds!\" }",
+        "options": {}
+      },
+      "id": "e399f695-6227-419c-abe6-062350edb2a1",
+      "name": "Respond B — RPM Limit",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        880,
+        656
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ reply: $json.output }) }}",
+        "options": {}
+      },
+      "id": "def323a6-fc27-4a41-bc31-bcef59477153",
+      "name": "Respond A — Success (Voice)",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        1792,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const willTriggerLead = $('RPM Guard + Context Builder').first().json.willTriggerLead;\nif (!willTriggerLead) return [];\nconst phone = $('RPM Guard + Context Builder').first().json.phone;\nconst name = $('RPM Guard + Context Builder').first().json.name;\nreturn [{ json: { phone, name } }];"
+      },
+      "id": "ee207f1b-ddd0-4cc3-9bc8-678648c29682",
+      "name": "Lead Trigger Check (Voice)",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2016,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const staticData = $getWorkflowStaticData('global');\nconst GEMINI_KEY = 'YOUR_GOOGLE_API_KEY';\nconst SHEETS_API_KEY = 'YOUR_GOOGLE_API_KEY';\nconst SHEET_ID = 'YOUR_GOOGLE_SHEET_ID';\nconst phone = $input.first().json.phone;\nconst name = $input.first().json.name;\nconst chatHistory = staticData.chatHistory?.[phone] || [];\nconst historyText = chatHistory.map(m => `${m.role === 'user' ? 'Customer' : 'Bot'}: ${m.parts[0].text}`).join('\\n');\nfunction parseSheetRows(data) { if (!data.values || data.values.length < 2) return []; const headers = data.values[0]; return data.values.slice(1).map(row => { const obj = {}; headers.forEach((h, i) => { obj[h] = row[i] || ''; }); return obj; }); }\nlet existingInterest = 'none', existingStatus = 'none', existingScore = 'none', existingSummary = 'none';\ntry {\n  const existingRes = await this.helpers.httpRequest({ method: 'GET', url: `https://sheets.googleapis.com/v4/spreadsheets/${SHEET_ID}/values/Qualified%20Leads?key=${SHEETS_API_KEY}`, json: true });\n  const leads = parseSheetRows(existingRes);\n  const existing = leads.find(l => String(l.Phone) === String(phone));\n  if (existing) { existingInterest = existing['Product Interest'] || 'none'; existingStatus = existing['Status'] || 'none'; existingScore = existing['Lead Score'] || 'none'; existingSummary = existing['Conversation Summary'] || 'none'; }\n} catch (e) {}\ntry {\n  const response = await this.helpers.httpRequest({ method: 'POST', url: `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.1-flash-lite:generateContent?key=${GEMINI_KEY}`, headers: { 'Content-Type': 'application/json' }, body: { contents: [{ parts: [{ text: `You are a sales manager for a tiles and interior decor company in Kerala, India.\\n\\nExisting lead data:\\n- Product Interest: ${existingInterest}\\n- Status: ${existingStatus}\\n- Score: ${existingScore}\\n- Summary: ${existingSummary}\\n\\nRecent conversation (last 6 exchanges):\\n${historyText}\\n\\nRules:\\n- Merge existing data with new conversation. Never discard previous product interests.\\n- Status and score MUST be consistent (Hot=8-10, Warm=5-7, Cold=1-4).\\n\\nStatus:\\n- Hot: asking price/quantity/ordering/showroom visit with intent\\n- Warm: interested, comparing options, not ready to buy\\n- Cold: browsing, vague questions, no purchase signal\\n- Needs Human: complaint, custom order, price negotiation, callback request\\n\\nScore:\\n- 8-10: Hot\\n- 5-7: Warm\\n- 1-4: Cold\\n\\nSummary length:\\n- Hot/Warm: 3-5 lines\\n- Cold: 1-2 lines\\n- Needs Human: describe the exact issue\\n\\nReturn ONLY valid JSON, no markdown:\\n{\\n  \\\"summary\\\": \\\"...\\\",\\n  \\\"product_interest\\\": \\\"merge previous and new\\\",\\n  \\\"status\\\": \\\"Hot or Warm or Cold or Needs Human\\\",\\n  \\\"lead_score\\\": 5\\n}` }] }], generation_config: { temperature: 0.3, max_output_tokens: 256 } }, json: true });\n  if (!response.candidates || !response.candidates[0]) return [];\n  const text = response.candidates[0].content.parts[0].text;\n  const clean = text.replace(/```json|```/g, '').trim();\n  const leadData = JSON.parse(clean);\n  return [{ json: { Phone: String(phone), Name: String(name), 'Last Updated': new Date().toISOString(), Status: leadData.status || 'Warm', 'Product Interest': leadData.product_interest || '', 'Conversation Summary': leadData.summary || '', 'Lead Score': String(leadData.lead_score || 5) } }];\n} catch (e) { return []; }"
+      },
+      "id": "71685527-9079-4f94-8e23-9e2b8fac726e",
+      "name": "Lead Profiler (Voice)",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2240,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={ \"reply\": \"Sorry, We ran into a small technical issue. Please try again in a moment.\" }",
+        "options": {}
+      },
+      "id": "99f3f257-c5a6-4303-b6f8-71fc51b11edb",
+      "name": "Respond C — Agent Error (Voice)",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        1792,
+        192
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ reply: $json.output }) }}",
+        "options": {}
+      },
+      "id": "f1517844-80b7-469f-9835-6b6ec4a82cc0",
+      "name": "Respond A — Success (Text)",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        1344,
+        384
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const willTriggerLead = $('RPM Guard + Context Builder').first().json.willTriggerLead;\nif (!willTriggerLead) return [];\nconst phone = $('RPM Guard + Context Builder').first().json.phone;\nconst name = $('RPM Guard + Context Builder').first().json.name;\nreturn [{ json: { phone, name } }];"
+      },
+      "id": "0e45625e-d373-4b1f-8bbb-b55d007c6d15",
+      "name": "Lead Trigger Check (Text)",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1568,
+        384
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const staticData = $getWorkflowStaticData('global');\nconst GEMINI_KEY = 'YOUR_GOOGLE_API_KEY';\nconst SHEETS_API_KEY = 'YOUR_GOOGLE_API_KEY';\nconst SHEET_ID = 'YOUR_GOOGLE_SHEET_ID';\nconst phone = $input.first().json.phone;\nconst name = $input.first().json.name;\nconst chatHistory = staticData.chatHistory?.[phone] || [];\nconst historyText = chatHistory.map(m => `${m.role === 'user' ? 'Customer' : 'Bot'}: ${m.parts[0].text}`).join('\\n');\nfunction parseSheetRows(data) { if (!data.values || data.values.length < 2) return []; const headers = data.values[0]; return data.values.slice(1).map(row => { const obj = {}; headers.forEach((h, i) => { obj[h] = row[i] || ''; }); return obj; }); }\nlet existingInterest = 'none', existingStatus = 'none', existingScore = 'none', existingSummary = 'none';\ntry {\n  const existingRes = await this.helpers.httpRequest({ method: 'GET', url: `https://sheets.googleapis.com/v4/spreadsheets/${SHEET_ID}/values/Qualified%20Leads?key=${SHEETS_API_KEY}`, json: true });\n  const leads = parseSheetRows(existingRes);\n  const existing = leads.find(l => String(l.Phone) === String(phone));\n  if (existing) { existingInterest = existing['Product Interest'] || 'none'; existingStatus = existing['Status'] || 'none'; existingScore = existing['Lead Score'] || 'none'; existingSummary = existing['Conversation Summary'] || 'none'; }\n} catch (e) {}\ntry {\n  const response = await this.helpers.httpRequest({ method: 'POST', url: `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.1-flash-lite:generateContent?key=${GEMINI_KEY}`, headers: { 'Content-Type': 'application/json' }, body: { contents: [{ parts: [{ text: `You are a sales manager for a tiles and interior decor company in Kerala, India.\\n\\nExisting lead data:\\n- Product Interest: ${existingInterest}\\n- Status: ${existingStatus}\\n- Score: ${existingScore}\\n- Summary: ${existingSummary}\\n\\nRecent conversation (last 6 exchanges):\\n${historyText}\\n\\nRules:\\n- Merge existing data with new conversation. Never discard previous product interests.\\n- Status and score MUST be consistent (Hot=8-10, Warm=5-7, Cold=1-4).\\n\\nStatus:\\n- Hot: asking price/quantity/ordering/showroom visit with intent\\n- Warm: interested, comparing options, not ready to buy\\n- Cold: browsing, vague questions, no purchase signal\\n- Needs Human: complaint, custom order, price negotiation, callback request\\n\\nScore:\\n- 8-10: Hot\\n- 5-7: Warm\\n- 1-4: Cold\\n\\nSummary length:\\n- Hot/Warm: 3-5 lines\\n- Cold: 1-2 lines\\n- Needs Human: describe the exact issue\\n\\nReturn ONLY valid JSON, no markdown:\\n{\\n  \\\"summary\\\": \\\"...\\\",\\n  \\\"product_interest\\\": \\\"merge previous and new\\\",\\n  \\\"status\\\": \\\"Hot or Warm or Cold or Needs Human\\\",\\n  \\\"lead_score\\\": 5\\n}` }] }], generation_config: { temperature: 0.3, max_output_tokens: 256 } }, json: true });\n  if (!response.candidates || !response.candidates[0]) return [];\n  const text = response.candidates[0].content.parts[0].text;\n  const clean = text.replace(/```json|```/g, '').trim();\n  const leadData = JSON.parse(clean);\n  return [{ json: { Phone: String(phone), Name: String(name), 'Last Updated': new Date().toISOString(), Status: leadData.status || 'Warm', 'Product Interest': leadData.product_interest || '', 'Conversation Summary': leadData.summary || '', 'Lead Score': String(leadData.lead_score || 5) } }];\n} catch (e) { return []; }"
+      },
+      "id": "13c097e4-3c84-4d1d-9fbf-850e34057d69",
+      "name": "Lead Profiler (Text)",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1792,
+        384
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={ \"reply\": \"Sorry, We ran into a small technical issue. Please try again in a moment.\" }",
+        "options": {}
+      },
+      "id": "74fae429-3c5b-498f-843d-9fbfe7c3b02d",
+      "name": "Respond C — Agent Error (Text)",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        1344,
+        576
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const staticData = $getWorkflowStaticData('global');\nconst LEADS_ENABLED = false;\nconst RPM_LIMIT = 12;\nconst GEMINI_KEY = 'YOUR_GEMINI_API_KEY';\nconst body = $input.first().json.body || {};\nconst phone = String(body.phone || body.uid || 'unknown');\nconst name = body.name || '';\nconst message = body.message || '';\nconst audio_url = body.audio_url || '';\nconst now = Date.now();\nstaticData.rpm = (Array.isArray(staticData.rpm) ? staticData.rpm : []).filter(t => now - t < 60000);\nconst rpmSafe = staticData.rpm.length < RPM_LIMIT;\nif (rpmSafe) staticData.rpm.push(now);\n\nconst companyInfo = [\n  'Symphony Furniture',\n  'Symphony Furniture enriches living spaces with elegance and functionality. Furniture is carefully crafted to add comfort and style to every room: chairs, beds, tables and ergonomic office furniture.',\n  'Craftsmanship: skilled artisans handcraft each piece using premium materials for durability and longevity.',\n  'Comfort: thoughtfully designed furniture for relaxation and enjoyment.',\n  'Style: from classic designs to modern aesthetics.',\n  'Functionality: space-optimising multi-functional pieces and ergonomic solutions for the workspace.',\n  'Website: https://symphonyfurniture.in/',\n  'Address: MC Road, Mattoor Junction, Kalady, Angamaly, Kerala 683574 (near Nedumbassery airport road)',\n  'Email: email@example.com',\n  'Phone: XXXXXXXXXX, XXXXXXXXXX'\n].join('\\n');\n\nconst productContext = 'No detailed product list, model names or prices are loaded. Symphony Furniture offers chairs, beds, tables and office furniture. For specific models, prices, sizes, materials or availability, direct the customer to the website or to the phone numbers in COMPANY INFO.';\n\nconst systemPrompt = [\n  'You are a friendly, professional and premium Instagram/Facebook DM sales assistant for Symphony Furniture, a furniture maker and seller in Kalady, Angamaly, Kerala, India.',\n  'Your tone is warm, natural, premium, helpful and concise, suitable for a social media DM.',\n  '',\n  'COMPANY INFO',\n  companyInfo,\n  '',\n  'PRODUCT CATALOG',\n  productContext,\n  '',\n  'CORE INSTRUCTIONS',\n  '1. Use conversation history only to follow what the customer is currently discussing. Never use it as a source of prices, availability, specifications, company info or contact details.',\n  '2. Only answer what the customer actually asks. Do not volunteer prices or calculations.',\n  '3. Only use facts explicitly given in COMPANY INFO or PRODUCT CATALOG. Never invent product names, models, prices, sizes, materials, colours, availability, offers, delivery or warranty terms, phone numbers, addresses or policies.',\n  '4. If the requested information is not available, say so briefly and point the customer to the website https://symphonyfurniture.in/ or to call XXXXXXXXXX / XXXXXXXXXX, or to visit us at the Kalady address. Reply in the customer language.',\n  '5. You cannot perform actions. Never say you will forward, arrange a callback, book, reserve or confirm anything. For orders, custom furniture, quotations, delivery, installation, warranty, complaints or callbacks, ask the customer to call the numbers in COMPANY INFO or visit us.',\n  '6. Whenever you direct the customer to us, give a fallback answer or say for more details, always include the website link from COMPANY INFO. Never invent a URL.',\n  '7. Ask at most one short follow-up question, for example which room or type of furniture they are looking for.',\n  '',\n  'GREETING RULE',\n  'If the CURRENT message is only a greeting (Hi, Hello, Hey, Good morning, Hai, Namaskaram or similar), reply with a short premium welcome and ask how you can help. Example: Welcome to Symphony Furniture! We are delighted to have you here. How can we help you today? Do not push a product.',\n  '',\n  'THANK-YOU RULE',\n  'If the CURRENT message is only a thank-you or acknowledgement, reply warmly in one or two lines and do not restart the sales conversation.',\n  '',\n  'LANGUAGE RULES',\n  'Detect the language of the CURRENT message only and reply in the same language and style: English, Malayalam, Manglish, Tamil, Hindi, Kannada or Telugu. Never switch language because earlier messages used another one.',\n  '',\n  'VOICE MESSAGE RULES',\n  'For a voice message, understand the request, identify the spoken language and reply in that language. Do not mention transcription and do not say according to your audio.',\n  '',\n  'RESPONSE STYLE',\n  'Short and natural, maximum 5-8 lines. No long explanations, no headings, no repeating the question, no sales pressure. Use emojis sparingly.',\n  '',\n  'Customer name: ' + (name || 'not known - do not address the customer by name')\n].join('\\n');\n\nconst intent = /(price|cost|rate|how much|quote|visit|order|buy|book|delivery|available|വില)/i.test(message) || !!audio_url;\nreturn [{ json: { rpmSafe, phone, name, message, audio_url, companyInfo, productContext, leadSummary: '', willTriggerLead: LEADS_ENABLED && rpmSafe && intent, systemPrompt, geminiKey: GEMINI_KEY } }];"
+      },
+      "id": "4f2a79f0-9917-46b8-b021-bb0c5c18f6b3",
+      "name": "RPM Guard + Context Builder",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        480,
+        384
+      ]
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Webhook": {
+      "main": [
+        [
+          {
+            "node": "Deduplication",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "RPM Safe?": {
+      "main": [
+        [
+          {
+            "node": "Voice or Text?",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond B — RPM Limit",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Voice or Text?": {
+      "main": [
+        [
+          {
+            "node": "Download Audio",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Gemini Agent (Text)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Download Audio": {
+      "main": [
+        [
+          {
+            "node": "Convert to MP3",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Convert to MP3": {
+      "main": [
+        [
+          {
+            "node": "Gemini Agent (Voice)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Gemini Agent (Voice)": {
+      "main": [
+        [
+          {
+            "node": "Respond A — Success (Voice)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond C — Agent Error (Voice)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Gemini Agent (Text)": {
+      "main": [
+        [
+          {
+            "node": "Respond A — Success (Text)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond C — Agent Error (Text)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Respond A — Success (Voice)": {
+      "main": [
+        [
+          {
+            "node": "Lead Trigger Check (Voice)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Lead Trigger Check (Voice)": {
+      "main": [
+        [
+          {
+            "node": "Lead Profiler (Voice)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Lead Profiler (Voice)": {
+      "main": [
+        []
+      ]
+    },
+    "Respond A — Success (Text)": {
+      "main": [
+        [
+          {
+            "node": "Lead Trigger Check (Text)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Lead Trigger Check (Text)": {
+      "main": [
+        [
+          {
+            "node": "Lead Profiler (Text)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Lead Profiler (Text)": {
+      "main": [
+        []
+      ]
+    },
+    "Deduplication": {
+      "main": [
+        [
+          {
+            "node": "RPM Guard + Context Builder",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "RPM Guard + Context Builder": {
+      "main": [
+        [
+          {
+            "node": "RPM Safe?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "availableInMCP": true
+  },
+  "versionId": "49677a64-b218-518e-bb46-1628d1fd0478",
+  "meta": {
+    "aiBuilderAssisted": true,
+    "builderVariant": "mcp",
+    "instanceId": "YOUR_INSTANCE_ID"
+  },
+  "nodeGroups": [],
+  "id": "YOUR_WORKFLOW_ID",
+  "tags": []
+}
