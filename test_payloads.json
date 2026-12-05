@@ -1,0 +1,52 @@
+{
+  "combined_meta_ads": {
+    "project": "meta_ads",
+    "name": "Demo User",
+    "phone": "+971500000000",
+    "message": "run audit",
+    "message_id": "meta-demo-001",
+    "website_url": "https://example.com",
+    "ads_library_url": "https://www.facebook.com/ads/library/?active_status=all"
+  },
+  "combined_appointment": {
+    "project": "appointment",
+    "name": "Demo Customer",
+    "phone": "+971500000001",
+    "message": "book appointment",
+    "message_id": "appt-demo-001",
+    "appointment_date": "2026-12-12",
+    "time_slot": "10:30"
+  },
+  "combined_social_bot": {
+    "project": "social_bot",
+    "channel": "instagram",
+    "name": "Demo Customer",
+    "phone": "+971500000002",
+    "message": "Hi, I want to know the price",
+    "message_id": "social-demo-001"
+  },
+  "invalid_missing_phone": {
+    "project": "social_bot",
+    "name": "Demo Customer",
+    "message": "Hello",
+    "message_id": "invalid-001"
+  },
+  "invalid_meta_url": {
+    "project": "meta_ads",
+    "name": "Demo User",
+    "phone": "+971500000003",
+    "message": "run audit",
+    "message_id": "meta-invalid-001",
+    "website_url": "not-a-url",
+    "ads_library_url": "https://example.com/ads"
+  },
+  "invalid_appointment_slot": {
+    "project": "appointment",
+    "name": "Demo Customer",
+    "phone": "+971500000004",
+    "message": "book",
+    "message_id": "appt-invalid-001",
+    "appointment_date": "2026-12-12",
+    "time_slot": "21:00"
+  }
+}
