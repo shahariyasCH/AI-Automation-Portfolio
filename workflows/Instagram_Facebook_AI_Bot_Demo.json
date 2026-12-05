@@ -1,0 +1,81 @@
+{
+  "name": "Portfolio Demo - Instagram Facebook AI Bot",
+  "nodes": [
+    {
+      "id": "social-webhook",
+      "name": "Social Message Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [
+        240,
+        300
+      ],
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "portfolio-social-bot",
+        "responseMode": "responseNode",
+        "options": {}
+      }
+    },
+    {
+      "id": "social-classify",
+      "name": "Classify Intent + Draft Reply",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        500,
+        300
+      ],
+      "parameters": {
+        "jsCode": "const d=$input.first().json.body || $input.first().json; const message=String(d.message||d.text||'').trim(); if(!message) throw new Error('message is required');\nconst m=message.toLowerCase(); let intent='general'; let reply='Thanks for reaching out! Our team will be happy to help.';\nif(/price|cost|how much/.test(m)){intent='pricing';reply='Thanks for your interest. Please share which product or service you mean, and our team will provide the details.';}\nelse if(/book|appointment|schedule/.test(m)){intent='booking';reply='We can help arrange an appointment. Please share your preferred date and time.';}\nelse if(/hour|open|timing/.test(m)){intent='business_hours';reply='Thanks for asking. Please confirm your branch or location so we can share the correct opening hours.';}\nreturn [{json:{ok:true,project:'social_messaging_bot_demo',channel:d.channel||'demo',intent,reply,needs_human_review:true,disclaimer:'Rule-based demo. No LLM or Meta Graph API is connected.'}}];"
+      }
+    },
+    {
+      "id": "social-response",
+      "name": "Respond to Webhook",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        760,
+        300
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($json) }}",
+        "options": {
+          "responseCode": 200
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Social Message Webhook": {
+      "main": [
+        [
+          {
+            "node": "Classify Intent + Draft Reply",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Classify Intent + Draft Reply": {
+      "main": [
+        [
+          {
+            "node": "Respond to Webhook",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {},
+  "tags": []
+}
