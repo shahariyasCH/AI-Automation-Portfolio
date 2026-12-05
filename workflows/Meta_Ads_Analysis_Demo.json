@@ -1,0 +1,81 @@
+{
+  "name": "Portfolio Demo - Meta Ads Analysis",
+  "nodes": [
+    {
+      "id": "meta-webhook",
+      "name": "Meta Audit Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [
+        240,
+        300
+      ],
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "portfolio-meta-audit",
+        "responseMode": "responseNode",
+        "options": {}
+      }
+    },
+    {
+      "id": "meta-audit",
+      "name": "Validate + Build Demo Audit",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        500,
+        300
+      ],
+      "parameters": {
+        "jsCode": "const d=$input.first().json.body || $input.first().json;\nconst valid=u=>{try{return ['http:','https:'].includes(new URL(u).protocol)}catch{return false}};\nconst errors=[]; if(!valid(d.website_url)) errors.push('website_url must be HTTP(S)'); if(!valid(d.ads_library_url)) errors.push('ads_library_url must be HTTP(S)');\nif(errors.length) return [{json:{ok:false,errors}}];\nconst domain=new URL(d.website_url).hostname;\nreturn [{json:{ok:true,project:'meta_ads_analysis_demo',domain,website_url:d.website_url,ads_library_url:d.ads_library_url,creative_angles:['Static image','Short-form video','Carousel'],audit_notes:['Review hooks and offers','Compare CTA clarity','Check landing-page message alignment'],priority_actions:[{priority:'High',action:'Review strongest creative angle'},{priority:'Medium',action:'Test a short-video variation'}],disclaimer:'Illustrative demo only. No ads scraped and no performance metrics claimed.'}}];"
+      }
+    },
+    {
+      "id": "meta-response",
+      "name": "Respond to Webhook",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        760,
+        300
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($json) }}",
+        "options": {
+          "responseCode": 200
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Meta Audit Webhook": {
+      "main": [
+        [
+          {
+            "node": "Validate + Build Demo Audit",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Validate + Build Demo Audit": {
+      "main": [
+        [
+          {
+            "node": "Respond to Webhook",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {},
+  "tags": []
+}
