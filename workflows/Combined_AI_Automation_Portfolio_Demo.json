@@ -1,0 +1,81 @@
+{
+  "name": "Portfolio Demo - Combined AI Automation Router",
+  "nodes": [
+    {
+      "id": "router-webhook",
+      "name": "Portfolio Router Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [
+        240,
+        300
+      ],
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "portfolio-combined-router",
+        "responseMode": "responseNode",
+        "options": {}
+      }
+    },
+    {
+      "id": "router",
+      "name": "Route Demo Request",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        500,
+        300
+      ],
+      "parameters": {
+        "jsCode": "const d=$input.first().json.body || $input.first().json; const project=String(d.project||'').toLowerCase();\nif(project==='meta_ads'){const valid=u=>{try{return ['http:','https:'].includes(new URL(u).protocol)}catch{return false}}; if(!valid(d.website_url)||!valid(d.ads_library_url)) return [{json:{ok:false,error:'Provide valid website_url and ads_library_url'}}]; return [{json:{ok:true,route:'meta_ads',domain:new URL(d.website_url).hostname,result:'Illustrative competitor ad audit prepared; live scraping is not connected.'}}];}\nif(project==='appointment'){if(!/^\\d{4}-\\d{2}-\\d{2}$/.test(String(d.appointment_date||''))||!/^([01]\\d|2[0-3]):[0-5]\\d$/.test(String(d.time_slot||''))) return [{json:{ok:false,error:'Invalid appointment_date or time_slot'}}]; return [{json:{ok:true,route:'appointment',booking:{name:d.name||'Customer',phone:d.phone||'',date:d.appointment_date,time:d.time_slot,status:'PENDING_DEMO'},storage:'Demo response only; no Supabase connection.'}}];}\nif(project==='social_bot'){const m=String(d.message||'').toLowerCase(); const intent=/price|cost/.test(m)?'pricing':/book|appointment/.test(m)?'booking':'general'; return [{json:{ok:true,route:'social_bot',intent,reply:'Thanks for your message. Our team will be happy to assist.',needs_human_review:true}}];}\nreturn [{json:{ok:false,error:'project must be meta_ads, appointment, or social_bot'}}];"
+      }
+    },
+    {
+      "id": "router-response",
+      "name": "Respond to Webhook",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        760,
+        300
+      ],
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify($json) }}",
+        "options": {
+          "responseCode": 200
+        }
+      }
+    }
+  ],
+  "connections": {
+    "Portfolio Router Webhook": {
+      "main": [
+        [
+          {
+            "node": "Route Demo Request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Route Demo Request": {
+      "main": [
+        [
+          {
+            "node": "Respond to Webhook",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "pinData": {},
+  "tags": []
+}
