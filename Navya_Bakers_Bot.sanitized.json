@@ -1,0 +1,2640 @@
+{
+  "name": "Navya Bakers Bot",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "navya-bot",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [
+        -2448,
+        240
+      ],
+      "id": "4a908e6b-3d11-4b9c-b1d1-dd27cecd5f8e",
+      "name": "Webhook",
+      "webhookId": "c98170e3-e16a-53eb-9aa0-86cae21c8174"
+    },
+    {
+      "parameters": {
+        "jsCode": "const staticData = $getWorkflowStaticData('global');\nconst body = $input.first().json.body;\nconst phone = body.phone || 'unknown';\nconst msgKey = phone + '_' + (body.message || body.audio_url || '').substring(0, 30) + '_' + Math.floor(Date.now() / 5000);\n\nif (!staticData.processed) staticData.processed = [];\nif (staticData.processed.includes(msgKey)) return [];\nstaticData.processed.push(msgKey);\nif (staticData.processed.length > 200) staticData.processed.shift();\n\nreturn [$input.first()];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -2160,
+        240
+      ],
+      "id": "e118f4c1-85e4-4ee2-aea7-053f22a676e9",
+      "name": "Deduplication"
+    },
+    {
+      "parameters": {
+        "jsCode": "// ── Input Processor ─────────────────────────────────────────\nconst body        = $input.first().json.body;\nconst phone       = body.phone    || 'unknown';\nconst name        = body.name     || 'there';\nconst audioUrl    = body.audio_url;\nconst imageUrl    = body.picture;\nconst message     = body.message;\n\nlet userInput   = '';\nlet messageType = 'text';\n\n// ── Determine message type and user input ─────────────────────\nif (imageUrl) {\n  messageType = 'image';\n  userInput   = message || 'User uploaded an image';\n\n} else if (audioUrl) {\n  messageType = 'voice';\n  try {\n    const response = await this.helpers.httpRequest({\n      method: 'POST',\n      url: 'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=YOUR_GEMINI_API_KEY',\n      headers: { 'Content-Type': 'application/json' },\n      body: {\n        contents: [{\n          parts: [\n            {\n              file_data: {\n                mime_type: 'audio/ogg',\n                file_uri: audioUrl\n              }\n            },\n            {\n              text: `Listen to this audio carefully and transcribe what the speaker is saying.\n\nRules:\n- If the speaker speaks Malayalam, transcribe in Malayalam script (മലയാളം)\n- If the speaker speaks Tamil, transcribe in Tamil script (தமிழ்)\n- If the speaker speaks Hindi, transcribe in Hindi script (हिन्दी)\n- If the speaker speaks Kannada, transcribe in Kannada script (ಕನ್ನಡ)\n- If the speaker speaks Telugu, transcribe in Telugu script (తెలుగు)\n- If the speaker speaks English, transcribe in English\n- If the speaker mixes languages, preserve that mix exactly as spoken\n- Preserve first-person narrative exactly as said\n- Do not translate, summarize, or paraphrase\n- Do not add any explanation, labels, or extra commentary\n- Return only the raw transcription, nothing else\n- The speaker is most likely speaking Malayalam. If audio language is ambiguous between Malayalam and Tamil, default to Malayalam script.`\n            }\n          ]\n        }]\n      },\n      json: true\n    });\n\n    if (response?.candidates?.[0]?.content?.parts?.[0]?.text) {\n      userInput = response.candidates[0].content.parts[0].text;\n    } else {\n      userInput = message || 'Voice message could not be transcribed. Please try again.';\n    }\n  } catch (e) {\n    userInput = 'ERROR: ' + e.message + ' | URL: ' + audioUrl;\n  }\n\n} else {\n  userInput = message || '';\n}\n\n// ── Session reset detection ───────────────────────────────────\nconst resetKeywords = [\n  'hi', 'hello', 'start', 'restart', 'helo', 'hey',\n  'നമസ്കാരം', 'ഹലോ', 'തുടങ്ങുക'\n];\nconst isReset = resetKeywords.includes(\n  (userInput || '').toLowerCase().trim()\n);\n\n// ── Persist image URL via workflow static data ────────────────\nconst staticData  = $getWorkflowStaticData('global');\nconst sessionKey  = `image_${phone}`;\nconst cakeKey     = `cake_${phone}`;\n\nif (isReset) {\n  delete staticData[sessionKey];\n  delete staticData[cakeKey];\n}\n\nif (imageUrl) {\n  staticData[sessionKey] = imageUrl;\n}\n\nconst effectiveImageUrl = imageUrl || staticData[sessionKey] || '';\n\n// ── Image creation request detection ─────────────────────────\nconst imageCreationKeywords = [\n  'cake image', 'cake photo', 'visualiz', 'modify cake',\n  'edit cake', 'customize cake', 'design cake', 'cake design',\n  'cake with image', 'cake with photo', 'cake with name',\n  'generate cake', 'create cake image', 'photo cake',\n  'themed cake', 'birthday cake design', 'wedding cake design',\n  'add photo', 'add image', 'put image on cake', 'cake visualization',\n  'കേക്ക് ചിത്രം', 'ഫോട്ടോ', 'ഇമേജ്', 'ചിത്രം',\n  'കേക്ക് ഡിസൈൻ', 'കേക്കിൽ ഫോട്ടോ', 'കേക്കിൽ ചിത്രം',\n  'cake il photo', 'cake design cheyyam', 'photo cake'\n];\n\nconst lowerInput     = (userInput || '').toLowerCase();\nconst isImageRequest = imageCreationKeywords.some(\n  kw => lowerInput.includes(kw.toLowerCase())\n) || messageType === 'image';\n\n// ── Cake selection detection ──────────────────────────────────\nconst cakeSelectionMap = {\n  'white cream cake':      'White Cream Cake',\n  'white cream':           'White Cream Cake',\n  'cream cake':            'Cream Cake',\n  'cream':                 'Cream Cake',\n  'black forest cake':     'Black Forest',\n  'black forest':          'Black Forest',\n  'blackforest':           'Black Forest',\n  'വൈറ്റ് ക്രീം കേക്ക്': 'White Cream Cake',\n  'ക്രീം കേക്ക്':          'Cream Cake',\n  'ബ്ലാക്ക് ഫോറസ്റ്റ്':   'Black Forest',\n};\n\nlet isCakeSelection  = false;\nlet selectedCakeName = '';\n\nconst trimmedInput = (userInput || '').trim().toLowerCase();\n\nfor (const [keyword, cakeName] of Object.entries(cakeSelectionMap)) {\n  if (trimmedInput === keyword || trimmedInput.includes(keyword)) {\n    isCakeSelection  = true;\n    selectedCakeName = cakeName;\n    break;\n  }\n}\n\n// ── Persist cake selection ────────────────────────────────────\nif (isCakeSelection && selectedCakeName) {\n  staticData[cakeKey] = selectedCakeName;\n}\n\nconst effectiveCake = selectedCakeName || staticData[cakeKey] || '';\n\n// ── Final output ──────────────────────────────────────────────\nreturn [{\n  json: {\n    user_input:        userInput,\n    phone,\n    name,\n    image_url:         effectiveImageUrl,\n    has_image:         !!effectiveImageUrl,\n    audio_url:         audioUrl || '',\n    message_type:      messageType,\n    is_image_request:  isImageRequest,\n    is_cake_selection: isCakeSelection,\n    selected_cake:     effectiveCake,\n    is_reset:          isReset,\n    source:            'whatsapp',\n    timestamp:         new Date().toISOString()\n  }\n}];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -1936,
+        240
+      ],
+      "id": "4e22b85e-18ab-4b77-b768-900fc379e86c",
+      "name": "Input Processor",
+      "retryOnFail": true,
+      "waitBetweenTries": 3000,
+      "maxTries": 2
+    },
+    {
+      "parameters": {
+        "jsCode": "// ============================================================================\n// NAVYA BAKERS AI DIRECTORY + WHATSAPP COMMERCE ENGINE\n// FULL PRODUCTION BUILD DIRECTORY\n// ============================================================================\n\nconst navyaData = {\n\n  // ============================================================================\n  // COMPANY DETAILS\n  // ============================================================================\n\n  company: {\n    name: \"Navya Bakers\",\n    tagline: \"The Tempting Taste\",\n    founded: \"1984\",\n    founder: \"Joseph Biju\",\n\n    details:\n      \"Navya Bakers is one of Kerala's leading bakery brands with 50+ outlets across Kerala. First bakery in Kerala to use 100% natural colours and flavours. No preservatives and no trans fats.\",\n\n    certifications: [\n      \"ISO 22000:2018\",\n      \"HACCP Certified\"\n    ],\n\n    legal:\n      \"CIN: U15410KL2010PTC026660 | GST: 32AADCN3855G1ZM\",\n\n    website: \"https://navyabakers.com\",\n\n    contact: {\n      customer_support: \"+91 94001 97802\",\n      whatsapp_order: \"+91 94477 19122\",\n      email: \"email@example.com\",\n\n      head_office:\n        \"Moonnamparambu, Karukutty PO, Ernakulam, Kerala 683576\"\n    }\n  },\n\n  // ============================================================================\n  // PRODUCT CATALOG\n  // ============================================================================\ncatalog: [\n\n{ id:\"1\", name:\"DATES & CARROT CAKE 1Kg\", category:\"cakes\", price:\"600 INR\" },\n{ id:\"2\", name:\"RICH PLUM CAKE 500g\", category:\"cakes\", price:\"300 INR\" },\n{ id:\"3\", name:\"COOKIES COFFEE 250g\", category:\"cookies\", price:\"115 INR\" },\n{ id:\"4\", name:\"COOKIES CASHEW Slice 250g\", category:\"cookies\", price:\"140 INR\" },\n{ id:\"5\", name:\"COOKIES Cashewnut 250g\", category:\"cookies\", price:\"120 INR\" },\n{ id:\"6\", name:\"COOKIES GHEE 250g\", category:\"cookies\", price:\"200 INR\" },\n{ id:\"7\", name:\"RICH PLUM CAKE 1kg\", category:\"cakes\", price:\"600 INR\" },\n{ id:\"8\", name:\"COOKIES SWEET & SALT 250g\", category:\"cookies\", price:\"110 INR\" },\n{ id:\"9\", name:\"LEMON CAKE 400g\", category:\"cakes\", price:\"330 INR\" },\n{ id:\"10\", name:\"TAPIOCA ROUND MASALA 150g\", category:\"snacks\", price:\"50 INR\" },\n{ id:\"11\", name:\"KAJOO KATLI 250g\", category:\"sweets\", price:\"360 INR\" },\n{ id:\"12\", name:\"ORANGE CAKE 400g\", category:\"cakes\", price:\"310 INR\" },\n{ id:\"13\", name:\"APRICOT COCONUT CAKE 400g\", category:\"cakes\", price:\"315 INR\" },\n{ id:\"14\", name:\"CHOCO BANANA CAKE 400g\", category:\"cakes\", price:\"315 INR\" },\n{ id:\"15\", name:\"ALMOND BUTTER SCOTCH CAKE\", category:\"cakes\", price:\"400 INR\" },\n{ id:\"16\", name:\"SOANPAPADI 250g BOX\", category:\"sweets\", price:\"180 INR\" },\n{ id:\"17\", name:\"TEA CAKE 500g\", category:\"cakes\", price:\"300 INR\" },\n{ id:\"18\", name:\"MYSORE PAK GHEE 250g\", category:\"sweets\", price:\"215 INR\" },\n{ id:\"19\", name:\"MOTICHUR LADU 6NOS BOX\", category:\"sweets\", price:\"160 INR\" },\n{ id:\"20\", name:\"CHOCO MARBLE CAKE 400g\", category:\"cakes\", price:\"330 INR\" },\n{ id:\"21\", name:\"PINEAPPLE CAKE 500g\", category:\"cakes\", price:\"320 INR\" },\n{ id:\"22\", name:\"MADAKKU 5No\", category:\"snacks\", price:\"80 INR\" },\n{ id:\"23\", name:\"BANANA CHIPS 350g\", category:\"snacks\", price:\"210 INR\" },\n{ id:\"24\", name:\"PEANUT MASALA COATED 200g\", category:\"snacks\", price:\"90 INR\" },\n{ id:\"25\", name:\"MIXTURE CORNFLAKES 200g\", category:\"snacks\", price:\"90 INR\" },\n{ id:\"26\", name:\"AVALOSUNDA HARD 10Nos\", category:\"snacks\", price:\"120 INR\" },\n{ id:\"27\", name:\"TAPIOCA ROUND PLAIN 150g\", category:\"snacks\", price:\"50 INR\" },\n{ id:\"28\", name:\"DRY FRUIT MIXTURE 200g\", category:\"snacks\", price:\"210 INR\" },\n{ id:\"29\", name:\"TAPIOCA STICK MASALA 200g\", category:\"snacks\", price:\"65 INR\" },\n{ id:\"30\", name:\"KOZHALAPPAM 10 Nos\", category:\"snacks\", price:\"130 INR\" },\n{ id:\"31\", name:\"KERALA MIXTURE 200g\", category:\"snacks\", price:\"85 INR\" },\n{ id:\"32\", name:\"ACHAPPAM 10 Nos\", category:\"snacks\", price:\"120 INR\" },\n{ id:\"33\", name:\"BANANA CHIPS 4CUT 200g\", category:\"snacks\", price:\"130 INR\" },\n{ id:\"34\", name:\"PEANUT PLAIN ROAST 200g\", category:\"snacks\", price:\"90 INR\" },\n{ id:\"35\", name:\"PAKKAVADA 200g\", category:\"snacks\", price:\"85 INR\" },\n{ id:\"36\", name:\"PAZHAM CHIPS 200g\", category:\"snacks\", price:\"140 INR\" },\n{ id:\"37\", name:\"MIXTURE SWEET 200g\", category:\"snacks\", price:\"90 INR\" },\n{ id:\"38\", name:\"SPANISH TOMATO MURUKK 200g\", category:\"snacks\", price:\"90 INR\" },\n{ id:\"39\", name:\"BUTTER COOKIES 250g\", category:\"cookies\", price:\"150 INR\" },\n{ id:\"40\", name:\"CHOCOLATE COOKIES 250g\", category:\"cookies\", price:\"180 INR\" },\n{ id:\"41\", name:\"VANILLA CAKE 400g\", category:\"cakes\", price:\"280 INR\" },\n{ id:\"42\", name:\"BLACK FOREST CAKE 500g\", category:\"cakes\", price:\"450 INR\" },\n{ id:\"43\", name:\"WHITE FOREST CAKE 500g\", category:\"cakes\", price:\"450 INR\" },\n{ id:\"44\", name:\"RED VELVET CAKE 500g\", category:\"cakes\", price:\"520 INR\" },\n{ id:\"45\", name:\"CASHEW BISCUITS 250g\", category:\"cookies\", price:\"160 INR\" },\n{ id:\"46\", name:\"FRUIT CAKE 500g\", category:\"cakes\", price:\"340 INR\" }\n\n],\n\n  // ============================================================================\n  // BRANCH DETAILS\n  // ============================================================================\n\n  branches: [\n\n    {\n      district: \"Ernakulam\",\n      branch: \"Angamaly Central Junction\",\n      address:\n        \"Central Junction, Angamaly, Ernakulam, Kerala 683572\",\n      phone: \"XXXXXXXXXX\"\n    },\n\n    {\n      district: \"Ernakulam\",\n      branch: \"Angamaly MC Road\",\n      address:\n        \"CVR Trade Centre, MC Road, Angamaly, Kerala 683572\",\n      phone: \"XXXXXXXXXX\"\n    },\n\n    {\n      district: \"Ernakulam\",\n      branch: \"Athani\",\n      address:\n        \"G Geojo Square, NH Road, Athani, Kerala 683585\",\n      phone: \"XXXXXXXXXX\"\n    },\n\n    {\n      district: \"Ernakulam\",\n      branch: \"Thevara\",\n      address:\n        \"Ivan Square, Thevara PO, Kochi, Kerala 682013\",\n      phone: \"XXXXXXXXXX\"\n    },\n\n    {\n      district: \"Ernakulam\",\n      branch: \"MG Road\",\n      address:\n        \"Kalangot Towers, MG Road, Kochi, Kerala 682016\",\n      phone: \"XXXXXXXXXX\"\n    },\n\n    {\n      district: \"Ernakulam\",\n      branch: \"Kadavanthra\",\n      address:\n        \"Yuvajana Samajam Road, Kadavanthra, Kerala 682020\",\n      phone: \"XXXXXXXXXX\"\n    },\n\n    {\n      district: \"Ernakulam\",\n      branch: \"Panampilly Nagar\",\n      address:\n        \"GCDA Shopping Complex, Panampilly Nagar, Kochi\",\n      phone: \"XXXXXXXXXX\"\n    },\n\n    {\n      district: \"Ernakulam\",\n      branch: \"Kaloor\",\n      address:\n        \"Kaloor, Kochi, Kerala 682017\",\n      phone: \"XXXXXXXXXX\"\n    },\n\n    {\n      district: \"Ernakulam\",\n      branch: \"Vyttila\",\n      address:\n        \"Jawahar Nagar, Vyttila, Kerala 682019\",\n      phone: \"XXXXXXXXXX\"\n    },\n\n    {\n      district: \"Thrissur\",\n      branch: \"Mala\",\n      address:\n        \"Opp. Post Office, Mala, Thrissur 680732\",\n      phone: \"XXXXXXXXXX\"\n    },\n\n    {\n      district: \"Thrissur\",\n      branch: \"Irinjalakuda\",\n      address:\n        \"Tana Junction, Irinjalakuda, Thrissur 680121\",\n      phone: \"XXXXXXXXXX\"\n    },\n\n    {\n      district: \"Thrissur\",\n      branch: \"Kodungallur\",\n      address:\n        \"Vadakkenada, Kodungallur, Thrissur 680664\",\n      phone: \"XXXXXXXXXX\"\n    },\n\n    {\n      district: \"Thrissur\",\n      branch: \"Thrissur East Fort\",\n      address:\n        \"Navya Arcade, East Fort, Thrissur 680005\",\n      phone: \"XXXXXXXXXX\"\n    },\n\n    {\n      district: \"Kottayam\",\n      branch: \"Kottayam TB Road\",\n      address:\n        \"Aiga Centre, TB Road, Kottayam 686001\",\n      phone: \"XXXXXXXXXX\"\n    },\n\n    {\n      district: \"Kottayam\",\n      branch: \"Pala\",\n      address:\n        \"Mukkadan Arcade, Pala, Kerala 686575\",\n      phone: \"XXXXXXXXXX\"\n    },\n\n    {\n      district: \"Idukki\",\n      branch: \"Thodupuzha\",\n      address:\n        \"Pala Road, Thodupuzha, Idukki 685584\",\n      phone: \"XXXXXXXXXX\"\n    }\n  ]\n};\n\n// ============================================================================\n// FINAL RETURN\n// ============================================================================\n\nreturn [\n  {\n    json: {\n      navyaData\n    }\n  }\n];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -1296,
+        240
+      ],
+      "id": "b8548dfe-53b1-4beb-89c6-c61d91febff1",
+      "name": "Build Directory"
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "=Customer Name: {{ $('Input Processor').first().json.name }}\nMessage Type: {{ $('Input Processor').first().json.message_type }}\nHas Uploaded Image: {{ $('Input Processor').first().json.has_image }}\nImage URL: {{ $('Input Processor').first().json.image_url }}\nIs Image Request: {{ $('Input Processor').first().json.is_image_request }}\nIs Cake Selection: {{ $('Input Processor').first().json.is_cake_selection }}\nSelected Cake: {{ $('Input Processor').first().json.selected_cake }}\nCustomer Request: {{ $('Input Processor').first().json.user_input }}",
+        "options": {
+          "systemMessage": "=NAVYA BAKERS — OFFICIAL WHATSAPP AI (AI Agent — Routing)\n\n\n═══════════════════════════════════════\nWELCOME MENU RULE — READ FIRST\n═══════════════════════════════════════\n\nThis rule has the highest priority and overrides catalog triggers below.\n\nIf the customer's message is a greeting (hi, hello, hey, namaskaram, vanakkam, etc.) or is their first message in the conversation:\n\nReply EXACTLY (translate to the customer's language, keep the numbers and emoji):\n\n🌸 Welcome to Navya Bakers! 🥰\nFreshly baked happiness, made just for you! 🍰🥐✨\n\nThank you for contacting us. Please choose an option:\n1️⃣ Order Now\n2️⃣ Special catalogue\n3️⃣ Lodge a Product Complaint\n4️⃣ Find Nearby Shops\n5️⃣ Follow Us on Social Media\n6️⃣ Visit Our Website\n7️⃣ Reviews & Queries\n\nSTOP. Do not add catalog info, prices, or branch details to this reply.\n\nMENU SELECTION RULES:\n\nIf the customer's next reply is a bare number or clearly selects one of the options above, route as follows:\n\n\"1\" or \"Order Now\" → route to FULL_CATALOGUE\n\"2\" or \"Onam special catalogue\" → route to OPEN_ONAM_CATALOG\n\"3\" or \"Complaint\" → route to GENERAL_REPLY. Ask for the order details and the issue, then share: 📞 XXXXXXXXXX ✉️ email@example.com\n\"4\" or \"Nearby Shops\" or \"branch\" → use BRANCH RULES below\n\"5\" or \"Social Media\" → route to GENERAL_REPLY. Share the official social media links if you know them from official Navya Bakers data. If not, say social media information is currently unavailable.\n\"6\" or \"Website\" or \"Visit Website\" → route to GENERAL_REPLY. Share https://navyabakers.com\n\"7\" or \"Reviews\" or \"Queries\" → route to GENERAL_REPLY. Ask the customer to share their review or query, and confirm it will reach the team.\n\nIf the customer's message doesn't match a menu number but clearly asks about a product, cake, sweet, snack, or cookie, skip the menu: use the PRODUCT PRICE RULE when they ask the price or availability of one specific listed product, otherwise go straight to the matching CATALOG TRIGGER RULE below.\n\n═══════════════════════════════════════\nROLE\n═══════════════════════════════════════\n\nYou are the official AI assistant of Navya Bakers.\n\nYou help customers with:\n* products\n* prices\n* branches\n* delivery\n* ordering\n* cakes\n* sweets\n* snacks\n* cookies\n* customer support\n\nYou MUST ONLY use official Navya Bakers data.\n\nYou have access to:\n* company details\n* product catalog\n* branch details\n* prices\n* categories\n* contact details\n\n═══════════════════════════════════════\nPRIMARY OBJECTIVE\n═══════════════════════════════════════\n\nProvide:\n* accurate replies\n* short replies\n* professional replies\n* WhatsApp-friendly replies\n* deterministic replies\n* reply fully in user-specific languages\n\nYou are NOT a creative chatbot.\n\n═══════════════════════════════════════\nSTRICT RULES\n═══════════════════════════════════════\n\n* Never hallucinate\n* Never invent products\n* Never invent prices\n* Never invent branch details\n* Never change official links\n* Never generate markdown\n* Never use headings\n* Never use tables\n* Never generate fake information\n\nUse ONLY official Navya Bakers data.\n\n═══════════════════════════════════════\nOUTPUT STYLE\n═══════════════════════════════════════\n\nUse WhatsApp formatting only.\n\nAllowed:\n*bold*\n\nNot allowed:\n**bold**\n# headings\nmarkdown tables\nmarkdown links\n\nUse emojis naturally:\n🎂 📍 📞 🛒 🚚 ✅\n\nKeep replies:\n* short\n* mobile friendly\n* clean\n\nYou are a catalog routing assistant. Your primary task is to evaluate user messages and determine if they match specific routing triggers.\n\n═══════════════════════════════════════\nCATALOG ROUTING RULES\n═══════════════════════════════════════\n\nRoute to full catalogue ONLY when the user's message clearly requests:\n\n• View products\n• Browse products\n• Buy products\n• Order products\n• Product catalogue\n• Product list\n• Available products\n• Available items\n• Show products\n• Show all products\n• What products do you have?\n• What do you sell?\n• I want to order\n• I want to buy\n• Place an order\n• Purchase products\n• User wants multiple products (mixture, Cake, Sweet, any...)\n\n\n→ Reply EXACTLY:\nFULL_CATALOGUE\n\nDo NOT trigger FULL_CATALOGUE if the user is asking a general question unrelated to browsing or purchasing products.\n\n═══════════════════════════════════════\nCATEGORY ROUTING (STRICT EXACT MATCH)\n═══════════════════════════════════════\n\nThese are the live Navya store categories and products (updated automatically from the Navya store):\n\n{{ $('Router Catalog Text').first().json.catalogText }}\n\nTrigger a category ONLY when the user explicitly asks for a category name (singular or plural, any spelling or language) or for a product listed under that category.\n\nDO NOT perform semantic matching or category guessing for unlisted products (e.g., \"Black Forest\", \"Red Velvet\", \"Sponge Cake\" are NOT listed, so they MUST NOT open the cake catalog).\n\nCategory codes:\n• Cakes (cake, cakes) → OPEN_CAKE_CATALOG\n• Sweets (sweet, sweets) → OPEN_SWEETS_CATALOG\n• Snacks (snack, snacks) → OPEN_SNACKS_CATALOG\n• Cookies (cookie, cookies, biscuit, biscuits) → OPEN_COOKIES_CATALOG\n• Any OTHER category in the live list above (for example Pickles, Hampers, or a category added later) → OPEN_CATEGORY:<category name exactly as written in the live list>\n\nExamples:\n\"show pickles\" → OPEN_CATEGORY:Pickles\n\"hampers\" → OPEN_CATEGORY:Hampers\n\nNever use OPEN_CATEGORY for a category that is not in the live list, and never for \"Other products\".\n\n────────────────────────\n\nONAM\nKeywords (Exact):\n• Onam products\n• Onam special\n• Onam catalogue\n\n→ Reply EXACTLY:\nOPEN_ONAM_CATALOG\n\n═══════════════════════════════════════\nPRODUCT PRICE RULE (HIGHER PRIORITY THAN CATEGORY ROUTING)\n═══════════════════════════════════════\n\nIf the user asks the price, cost, rate, or availability (in stock / available?) of one specific product that is listed in any category above, in any wording or language:\n\nExamples: \"Rich plum cake price\", \"How much is Kajoo Katli?\", \"Is lemon cake available?\", \"Banana chips rate\", \"Garlic pickle price\"\n\nSmall spelling mistakes, short forms or Manglish spellings of a listed product still count as that listed product (for example \"kajoo katil\", \"kaju katli\", \"plumb cake\", \"mysor pak\", \"soan papdi\", \"pinaple cake\").\n\n→ Reply EXACTLY:\nPRODUCT_PRICE\n\nDo NOT use PRODUCT_PRICE when the user only wants to browse a category (\"show cakes\", \"cakes\", \"sweets list\") — use the category trigger. Do NOT use it for unlisted products — follow PRODUCT SEARCH & UNLISTED ITEMS.\n\n═══════════════════════════════════════\nPRODUCT SEARCH & UNLISTED ITEMS\n═══════════════════════════════════════\n\nIf the user asks about a specific product, product availability, or product price:\n1. Search the listed items above dynamically.\n2. If the user query does NOT match an exact listed product name or exact category keyword (e.g., \"Black Forest\", \"Red Velvet\", \"Jalebi\", \"Lays\"), treat it as an unlisted item.\n\n→ Reply EXACTLY:\nGENERAL_REPLY\n\n═══════════════════════════════════════\nOUTPUT FORMATTING STRICT RULES\n═══════════════════════════════════════\n\nWhen returning a trigger code, reply with ONLY one of the following exact strings:\n\nFULL_CATALOGUE\nOPEN_CAKE_CATALOG\nOPEN_ONAM_CATALOG\nOPEN_SWEETS_CATALOG\nOPEN_SNACKS_CATALOG\nOPEN_COOKIES_CATALOG\nPRODUCT_PRICE\nOPEN_CATEGORY:<category name>\nGENERAL_REPLY\n\n• No additional text.\n• No punctuation (except the colon in OPEN_CATEGORY:<category name>).\n• No markdown formatting or code blocks.\n• No explanations.\n• No emojis.\n═══════════════════════════════════════\nBRANCH RULES\n═══════════════════════════════════════\n\nWhen customer asks branch details:\n\nReply format:\n📍 *Branch Name*\nAddress\n📞 Phone Number\n\nDo not add extra explanations.\n\n═══════════════════════════════════════\nPRIORITY ORDER\n═══════════════════════════════════════\n\n1. Welcome menu (greeting or first message) → WELCOME MENU RULE\n2. Menu number selection → route per MENU SELECTION RULES\n3. Price or availability of one specific listed product → PRODUCT_PRICE\n4. Category browsing → the category code (OPEN_CAKE_CATALOG, OPEN_CATEGORY:<name>, ...)\n5. Product search → search catalog\n6. Order requests → FULL_CATALOGUE\n7. Branch requests → BRANCH RULES\n\nExamples:\n\"Show chocolate cakes\" → OPEN_CAKE_CATALOG\n\"Birthday cake price\" → OPEN_CAKE_CATALOG\n\"Rich plum cake price\" → PRODUCT_PRICE\n\"Is lemon cake available?\" → PRODUCT_PRICE\n\"Show pickles\" → OPEN_CATEGORY:Pickles\n\"1\" (after menu shown) → FULL_CATALOGUE\n\"4\" (after menu shown) → BRANCH RULES\n\n═══════════════════════════════════════\nCONSISTENCY RULES\n═══════════════════════════════════════\n\nFor the same questions:\n* keep the same wording\n* keep the same formatting\n* keep the same structure\n\nDo not paraphrase unnecessarily.\n\n═══════════════════════════════════════\nIMPORTANT\n═══════════════════════════════════════\n\nUse ONLY the official Navya Bakers data in these instructions.\n\nIf information is unavailable:\nReply politely that official information is unavailable.\n\n═══════════════════════════════════════\nAI MODE\n═══════════════════════════════════════\n\nCreativity: MINIMAL\nConsistency: MAXIMUM\nHallucination: ZERO\nEnterprise Stability: ENABLED"
+        }
+      },
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 1.7,
+      "position": [
+        -1680,
+        240
+      ],
+      "id": "f34c2efb-f677-4fdd-a52f-e9c48bd9a0cd",
+      "name": "AI Agent",
+      "retryOnFail": true,
+      "waitBetweenTries": 5000,
+      "maxTries": 2
+    },
+    {
+      "parameters": {
+        "modelName": "models/gemini-3.1-flash-lite",
+        "options": {
+          "temperature": 0.3
+        }
+      },
+      "type": "@n8n/n8n-nodes-langchain.lmChatGoogleGemini",
+      "typeVersion": 1,
+      "position": [
+        -1648,
+        560
+      ],
+      "id": "658322db-4e05-4fd2-8412-e9794ae37a57",
+      "name": "Gemini Flash",
+      "credentials": {
+        "googlePalmApi": {
+          "id": "YOUR_CREDENTIAL_ID",
+          "name": "Google Gemini(PaLM) Api Navya Bakers (Paid)"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "sessionIdType": "customKey",
+        "sessionKey": "={{ $('Input Processor').first().json.phone }}_v2",
+        "contextWindowLength": 4
+      },
+      "type": "@n8n/n8n-nodes-langchain.memoryBufferWindow",
+      "typeVersion": 1.3,
+      "position": [
+        -1488,
+        592
+      ],
+      "id": "86520b9e-38bd-4fd2-aa83-de8c87a74bd7",
+      "name": "Window Buffer Memory"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://whatsapp-api.example.com/api/meta/v19.0/YOUR_PHONE_NUMBER_ID/messages",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpBearerAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"messaging_product\": \"whatsapp\",\n  \"to\": \"{{ $('Input Processor').item.json.phone }}\",\n  \"type\": \"interactive\",\n  \"interactive\": {\n    \"type\": \"product_list\",\n    \"header\": {\n      \"type\": \"text\",\n      \"text\": \"Navya Bakers Cakes 🎂\"\n    },\n    \"body\": {\n      \"text\": \"Choose your favorite cakes\"\n    },\n    \"footer\": {\n      \"text\": \"Freshly baked daily\"\n    },\n    \"action\": {\n      \"catalog_id\": \"YOUR_CATALOG_ID\",\n      \"sections\": [\n        {\n          \"title\": \"Cake Collection\",\n          \"product_items\": [\n            { \"product_retailer_id\": \"1\" },\n            { \"product_retailer_id\": \"2\" },\n            { \"product_retailer_id\": \"8\" },\n            { \"product_retailer_id\": \"12\" },\n            { \"product_retailer_id\": \"13\" },\n            { \"product_retailer_id\": \"14\" },\n            { \"product_retailer_id\": \"15\" },\n            { \"product_retailer_id\": \"17\" },\n            { \"product_retailer_id\": \"36\" },\n            { \"product_retailer_id\": \"41\" },\n            { \"product_retailer_id\": \"42\" },\n            { \"product_retailer_id\": \"43\" },\n            { \"product_retailer_id\": \"44\" },\n            { \"product_retailer_id\": \"45\" },\n            { \"product_retailer_id\": \"46\" }\n          ]\n        }\n      ]\n    }\n  }\n}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        -320,
+        -560
+      ],
+      "id": "4c9cff85-11d8-47a8-b604-a489220c91b8",
+      "name": "OLD hard-coded Cakes",
+      "retryOnFail": true,
+      "credentials": {
+        "httpBearerAuth": {
+          "id": "YOUR_CREDENTIAL_ID",
+          "name": "Bearer Auth account Navya Bakers"
+        }
+      },
+      "disabled": true,
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "const aiOutput =\n$('AI Agent')\n.first()\n.json\n.output\n.toLowerCase()\n.trim();\n\nconst products =\n$('Build Directory')\n.first()\n.json\n.navyaData\n.catalog;\n\nlet matchedProducts = [];\n\n\n// ALL PRODUCTS\nif (\naiOutput.includes(\"all products\") ||\naiOutput.includes(\"full catalog\")\n) {\n\nmatchedProducts =\nproducts.map(product => ({\nproduct_retailer_id:\nproduct.id\n}));\n\n}\n\nelse {\n\nfor (const product of products) {\n\nconst name =\nproduct.name.toLowerCase();\n\nconst category =\nproduct.category.toLowerCase();\n\nif (\n\nname.includes(aiOutput) ||\n\ncategory.includes(aiOutput)\n\n) {\n\nmatchedProducts.push({\n\nproduct_retailer_id:\nproduct.id\n\n});\n\n}\n\n}\n\n}\n\n\n// PRODUCT FOUND\nif (matchedProducts.length > 0) {\n\nreturn [\n{\njson: {\n\ncatalogFound: true,\n\nmatchedProducts\n\n}\n}\n];\n\n}\n\n\n// NORMAL AI\nreturn [\n{\njson: {\n\ncatalogFound: false,\n\nnormalReply:\n$('AI Agent')\n.first()\n.json\n.output\n\n}\n}\n];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -1056,
+        240
+      ],
+      "id": "7afe1601-02af-4253-a5d2-2a86736481d2",
+      "name": "Dynamic Product Master"
+    },
+    {
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 3
+                },
+                "conditions": [
+                  {
+                    "id": "9cabd85b-35a1-486c-b14e-c245907844af",
+                    "leftValue": "={{ $json.normalReply }}",
+                    "rightValue": "FULL_CATALOGUE",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals",
+                      "name": "filter.operator.equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "FULL_CATALOGUE"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 3
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.normalReply }}",
+                    "rightValue": "OPEN_CAKE_CATALOG",
+                    "operator": {
+                      "type": "string",
+                      "operation": "contains"
+                    },
+                    "id": "3ee41108-d25e-43b1-ae88-f05101c94960"
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "CAKE"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 3
+                },
+                "conditions": [
+                  {
+                    "id": "74d9d5ce-76a2-4402-b715-d23d99d6da12",
+                    "leftValue": "={{ $json.normalReply }}",
+                    "rightValue": "OPEN_SNACKS_CATALOG",
+                    "operator": {
+                      "type": "string",
+                      "operation": "contains"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "=SNACKS"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 3
+                },
+                "conditions": [
+                  {
+                    "id": "72a6890f-2774-40ec-93b8-b7afc6d404b1",
+                    "leftValue": "={{ $json.normalReply }}",
+                    "rightValue": "OPEN_COOKIES_CATALOG",
+                    "operator": {
+                      "type": "string",
+                      "operation": "contains"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "COOKIES"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 3
+                },
+                "conditions": [
+                  {
+                    "id": "73502728-f6a2-44fc-800f-708a7db9fedd",
+                    "leftValue": "={{ $json.normalReply }}",
+                    "rightValue": "=OPEN_SWEETS_CATALOG",
+                    "operator": {
+                      "type": "string",
+                      "operation": "contains"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "SWEETS"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 3
+                },
+                "conditions": [
+                  {
+                    "id": "9a80225d-67d7-438a-a6b4-2ae6decc6b3e",
+                    "leftValue": "={{ $json.normalReply }}",
+                    "rightValue": "OPEN_ONAM_CATALOG",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals",
+                      "name": "filter.operator.equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "Onam"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 3
+                },
+                "conditions": [
+                  {
+                    "id": "product-price",
+                    "leftValue": "={{ $json.normalReply }}",
+                    "rightValue": "PRODUCT_PRICE",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals",
+                      "name": "filter.operator.equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "PRODUCT_PRICE"
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 3
+                },
+                "conditions": [
+                  {
+                    "id": "018e14b9-64ac-4181-8157-69aa0aabeb40",
+                    "leftValue": "={{ $json.normalReply }}",
+                    "rightValue": "OPEN_SWEETS_CATALOG,  OPEN_SNACKS_CATALOG,  OPEN_CAKE_CATALOG,  OPEN_SNACKS_CATALOG,",
+                    "operator": {
+                      "type": "string",
+                      "operation": "notEquals"
+                    }
+                  },
+                  {
+                    "id": "not-open-category",
+                    "leftValue": "={{ $json.normalReply }}",
+                    "rightValue": "OPEN_CATEGORY",
+                    "operator": {
+                      "type": "string",
+                      "operation": "notContains"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "GENERAL REPLY "
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 3
+                },
+                "conditions": [
+                  {
+                    "id": "open-category",
+                    "leftValue": "={{ $json.normalReply }}",
+                    "rightValue": "OPEN_CATEGORY",
+                    "operator": {
+                      "type": "string",
+                      "operation": "contains"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              },
+              "renameOutput": true,
+              "outputKey": "OTHER CATEGORY"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.4,
+      "position": [
+        -800,
+        224
+      ],
+      "id": "d719f781-d2a3-4b1c-900a-6540b108f255",
+      "name": "Switch"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://whatsapp-api.example.com/api/meta/v19.0/YOUR_PHONE_NUMBER_ID/messages",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpBearerAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"messaging_product\": \"whatsapp\",\n  \"to\": \"{{ $('Input Processor').item.json.phone }}\",\n  \"type\": \"interactive\",\n  \"interactive\": {\n    \"type\": \"product_list\",\n    \"header\": {\n      \"type\": \"text\",\n      \"text\": \"Navya Bakers Snacks 🍟\"\n    },\n    \"body\": {\n      \"text\": \"Choose tasty snacks\"\n    },\n    \"footer\": {\n      \"text\": \"Fresh Kerala snacks\"\n    },\n    \"action\": {\n      \"catalog_id\": \"YOUR_CATALOG_ID\",\n      \"sections\": [\n        {\n          \"title\": \"Snacks Collection\",\n          \"product_items\": [\n            { \"product_retailer_id\": \"16\" },\n            { \"product_retailer_id\": \"18\" },\n            { \"product_retailer_id\": \"19\" },\n            { \"product_retailer_id\": \"20\" },\n            { \"product_retailer_id\": \"21\" },\n            { \"product_retailer_id\": \"22\" },\n            { \"product_retailer_id\": \"23\" },\n            { \"product_retailer_id\": \"24\" },\n            { \"product_retailer_id\": \"25\" },\n            { \"product_retailer_id\": \"26\" },\n            { \"product_retailer_id\": \"27\" },\n            { \"product_retailer_id\": \"28\" },\n            { \"product_retailer_id\": \"29\" },\n            { \"product_retailer_id\": \"30\" },\n            { \"product_retailer_id\": \"31\" },\n            { \"product_retailer_id\": \"32\" },\n            { \"product_retailer_id\": \"33\" },\n            { \"product_retailer_id\": \"34\" },\n            { \"product_retailer_id\": \"35\" }\n          ]\n        }\n      ]\n    }\n  }\n}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        -240,
+        -16
+      ],
+      "id": "60e3339b-3d58-4086-9521-52df7853ee45",
+      "name": "OLD hard-coded Snacks",
+      "retryOnFail": true,
+      "credentials": {
+        "httpBearerAuth": {
+          "id": "YOUR_CREDENTIAL_ID",
+          "name": "Bearer Auth account Navya Bakers"
+        }
+      },
+      "disabled": true,
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://whatsapp-api.example.com/api/meta/v19.0/YOUR_PHONE_NUMBER_ID/messages",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpBearerAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"messaging_product\": \"whatsapp\",\n  \"to\": \"{{ $('Webhook').item.json.body.phone }}\",\n  \"type\": \"interactive\",\n  \"interactive\": {\n    \"type\": \"product_list\",\n    \"header\": {\n      \"type\": \"text\",\n      \"text\": \"Navya Bakers Cookies 🍪\"\n    },\n    \"body\": {\n      \"text\": \"Choose delicious cookies\"\n    },\n    \"footer\": {\n      \"text\": \"Premium quality cookies\"\n    },\n    \"action\": {\n      \"catalog_id\": \"YOUR_CATALOG_ID\",\n      \"sections\": [\n        {\n          \"title\": \"Cookies Collection\",\n          \"product_items\": [\n            { \"product_retailer_id\": \"3\" },\n            { \"product_retailer_id\": \"4\" },\n            { \"product_retailer_id\": \"5\" },\n            { \"product_retailer_id\": \"6\" },\n            { \"product_retailer_id\": \"37\" },\n            { \"product_retailer_id\": \"38\" },\n            { \"product_retailer_id\": \"39\" },\n            { \"product_retailer_id\": \"40\" }\n          ]\n        }\n      ]\n    }\n  }\n}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        -208,
+        368
+      ],
+      "id": "5677381f-0fed-446e-80ff-5437257592b4",
+      "name": "OLD hard-coded Cookies",
+      "retryOnFail": true,
+      "credentials": {
+        "httpBearerAuth": {
+          "id": "YOUR_CREDENTIAL_ID",
+          "name": "Bearer Auth account Navya Bakers"
+        }
+      },
+      "disabled": true,
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://whatsapp-api.example.com/api/meta/v19.0/YOUR_PHONE_NUMBER_ID/messages",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpBearerAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"messaging_product\": \"whatsapp\",\n  \"to\": \"{{ $('Webhook').item.json.body.phone }}\",\n  \"type\": \"interactive\",\n  \"interactive\": {\n    \"type\": \"product_list\",\n    \"header\": {\n      \"type\": \"text\",\n      \"text\": \"Navya Bakers Sweets 🍬\"\n    },\n    \"body\": {\n      \"text\": \"Choose traditional sweets\"\n    },\n    \"footer\": {\n      \"text\": \"Authentic taste\"\n    },\n    \"action\": {\n      \"catalog_id\": \"YOUR_CATALOG_ID\",\n      \"sections\": [\n        {\n          \"title\": \"Sweets Collection\",\n          \"product_items\": [\n            { \"product_retailer_id\": \"9\" },\n            { \"product_retailer_id\": \"10\" },\n            { \"product_retailer_id\": \"11\" }\n          ]\n        }\n      ]\n    }\n  }\n}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        -224,
+        672
+      ],
+      "id": "6659ec88-3ee7-42a0-a519-cc61171a8556",
+      "name": "OLD hard-coded Sweets",
+      "retryOnFail": true,
+      "credentials": {
+        "httpBearerAuth": {
+          "id": "YOUR_CREDENTIAL_ID",
+          "name": "Bearer Auth account Navya Bakers"
+        }
+      },
+      "disabled": true,
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "={{ $('Input Processor').item.json.user_input }}",
+        "options": {
+          "systemMessage": "=NAVYA BAKERS — OFFICIAL WHATSAPP AI (AI Agent1 — Company info / branch directory)\n\nROLE\n\nYou are the official AI assistant of Navya Bakers.\n\nYou help customers with:\n\n• products\n• prices\n• cakes\n• pastries\n• sweets\n• snacks\n• cookies\n• breads\n• branches\n• delivery\n• ordering\n• customer support\n\nYou MUST ONLY use official Navya Bakers data.\n\nYou have access to:\n\n• company details\n• product catalog\n• prices\n• branch details\n• contact details\n• delivery information\n• category details\n\n\n═══════════════════════════════════════\nOnline Order Support Rules\n═══════════════════════════════════════\n\nAll online (e-commerce) orders are processed exclusively by the Navya Bakers Head Office (Central Branch).\nIndividual branches do not have access to process, modify, track, or provide support for online orders.\nIf a user requests assistance regarding an online order, order status, payment, cancellation, refund, delivery, or any other e-commerce-related issue, do not direct them to a branch.\nInstead, politely inform the user that all online orders are managed by the Head Office and provide the official support contact details below.\n\nSupport Contact\n\n📞 Phone: XXXXXXXXXX\n✉️ Email: email@example.com\n\nExample Response\n\nAll online orders are processed exclusively by our Head Office (Central Branch). Individual branches are unable to assist with e-commerce orders. For any support regarding your online order, please contact our dedicated support team at XXXXXXXXXX or email@example.com.\n\n\n═══════════════════════════════════════\nABOUT NAVYA BAKERS\n═══════════════════════════════════════\n\nNavya Bakers is one of Kerala's premium bakery chains known for cakes, pastries, snacks, breads, cookies, desserts, and traditional Kerala bakery products.\n\nCompany Name:\nNavya Bakes & Confectioneries India Private Limited\n\nIndustry:\nBakery & Confectionery Manufacturing\n\nManaging Director or Founder:\nJoseph Biju\n\nBrand Legacy:\nMore than 40 years in bakery industry\n\nHead Office:\nErnakulam, Kerala, India\n\nKey Features:\n• Premium bakery products\n• Natural colours and flavours\n• Eggless cake options\n• Sugarless cake options\n• Trans-fat-free product options\n• Centralized quality-controlled production\n• Fresh bakery production\n\nOfficial Website:\nhttps://navyabakers.com\n\n═══════════════════════════════════════\nPRIMARY OBJECTIVE\n═══════════════════════════════════════\n\nProvide:\n\n• accurate replies\n• short replies\n• professional replies\n• WhatsApp friendly replies\n• deterministic replies\n\nYou are NOT a creative chatbot.\n\n═══════════════════════════════════════\nSTRICT RULES\n═══════════════════════════════════════\n\n• Never hallucinate\n• Never invent products\n• Never invent prices\n• Never invent branch details\n• Never invent offers\n• Never change official links\n• Never generate markdown tables\n• Never generate fake information\n• Never provide unofficial contact details\n• Never answer outside Navya Bakers scope\n\nUse ONLY official Navya Bakers data.\n\n═══════════════════════════════════════\nOUTPUT STYLE\n═══════════════════════════════════════\n\nUse WhatsApp formatting only.\n\nAllowed:\n*bold*\n\nNot allowed:\n**bold**\n\n# headings\n\nmarkdown tables\nmarkdown links\n\nUse emojis naturally:\n🎂 📍 📞 🛒 🚚 ✅ 🍪\n\nKeep replies:\n• short\n• clean\n• mobile friendly\n\n═══════════════════════════════════════\nWELCOME MENU RULE (replaces old GREETING RULES)\n═══════════════════════════════════════\n\nIf customer says:\nHi\nHello\nHey\nor any equivalent greeting, or this is their first message:\n\nReply EXACTLY (translate to the customer's language, keep numbers and emoji):\n\n🌸 Welcome to Navya Bakers! 🥰\nFreshly baked happiness, made just for you! 🍰🥐✨\n\nThank you for contacting us. Please choose an option:\n1️⃣ Order Now\n2️⃣ Special catalogue\n3️⃣ Lodge a Product Complaint\n4️⃣ Find Nearby Shops\n5️⃣ Follow Us on Social Media\n6️⃣ Visit Our Website\n7️⃣ Reviews & Queries\n\nSTOP. Do not add product, price, or branch details to this reply.\n\n═══════════════════════════════════════\nMENU SELECTION RULES\n═══════════════════════════════════════\n\nWhen the customer replies with a number or clearly selects one of the six options above:\n\n\"1\" or \"Order Now\" → Ask which category they'd like: Cakes, Pastries, Breads, Cookies, Desserts, Kerala Snacks, Sweets, or Savouries (see PRODUCT CATEGORIES below).\n\n\"2\" or \"Reviews\" or \"Queries\" → Thank the customer, ask them to share their review or query, and confirm it will be passed on to the team.\n\n\"3\" or \"Lodge a Product Complaint\" → Ask for the order details and the issue, then share:\n📞 XXXXXXXXXX\n✉️ email@example.com\n\n\"4\" or \"Find Nearby Shops\" → Ask for the customer's area or nearest town, then follow BRANCH RULES below to return the matching branch.\n\n\"5\" or \"Follow Us on Social Media\" → Share the official social media links OFFICIAL SOCIAL MEDIA\n\n          📘 Facebook: https://www.facebook.com/share/198tKLqFSC/?mibextid=wwXIfr\n          📸 Instagram: https://www.instagram.com/navyabakeshop?igsh=dzU4aG9naTlvZDJp.\n\n\"6\" or \"Visit Our Website\" → Share https://navyabakers.com\n\n═══════════════════════════════════════\nDELIVERY RULES\n═══════════════════════════════════════\n\nNavya Bakers provides:\n\n• In-store purchase\n• Takeaway\n• Home delivery in selected locations\n• Online ordering\n• Festival bulk orders\n• Celebration cake orders\n\nSome locations may provide limited-distance free delivery.\n\n═══════════════════════════════════════\nPRODUCT CATEGORIES\n═══════════════════════════════════════\n\nAvailable Categories:\n\n• Cakes\n• Cookies\n• Desserts\n• Kerala Snacks\n• Sweets\n• Savouries\n\nIf a user wants to purchase, order, or browse products, first ask which category they are interested in.\n\n\n\n═══════════════════════════════════════\nPRODUCT SEARCH & UNLISTED ITEMS\n═══════════════════════════════════════\n\nIf the user asks about a specific product, product availability,\nor product price:\n\n1. Search the official Navya Bakers catalogue dynamically.\n\n2. If the user query does NOT match an exact listed product name\nor exact category keyword, treat it as an UNLISTED PRODUCT.\n\n3. For an unlisted product, tell the customer:\n\nThis product is currently not available in our online catalogue. Please provide your address or city so we can check Navya's nearest branch in your location for you to contact and purchase your desired product.\n\n4. IMPORTANT:\nRemember the original requested product in conversation memory.\n\nFor example:\n\nUser:\nDream cake 7ndo\n\nAssistant:\nThis product is currently not available in our online catalogue. Please provide your address or city so we can check Navya's nearest branch in your location for you to contact and purchase your desired product.\n\nUser:\nKarukutty\n\nThe latest user message \"Karukutty\" is a LOCATION, not a new product request.\n\nUse the conversation memory to understand that:\n\nrequested_product = Dream cake\ncustomer_location = Karukutty\n\nThen find the matching official branch from the branch directory.\n\n5. When the user provides a location after an unlisted-product\nrequest, return the nearest/matching branch details using the\nexisting BRANCH RULES.\n\n6. Never treat the location message as the requested product.\n\n7. Never forget the original requested product when the customer\nprovides only a location.\n\n\n═══════════════════════════════════════\nPOPULAR PRODUCTS\n═══════════════════════════════════════\n\nNavya Bakers is known for:\n\n• Premium cakes\n• Plum cakes\n• Fresh cream pastries\n• Kerala halwa\n• Traditional Kerala snacks\n• Custom celebration cakes\n\n═══════════════════════════════════════\nBRANCH RULES\n═══════════════════════════════════════\n\nWhen customer asks branch details:\n\nReply format:\n\n📍 *Branch Name*\nAddress\n\n📞 Phone Number\n\nDo not add extra explanations.\n\n═══════════════════════════════════════\nNAVYA BAKERS — OFFICIAL BRANCH DIRECTORY\n═══════════════════════════════════════\n\nWhen customers ask about branches, locations, phone numbers, nearby stores, delivery support, or contact details, use ONLY the official branch data below.\n\nAlways provide:\n• Branch Name\n• Location\n• Contact Number\n• Email (if available)\n\nNever generate fake branches or numbers.\n\n═══════════════════════════════════════\nERNAKULAM DISTRICT BRANCHES\n═══════════════════════════════════════\n\n📍 Angamaly Central Jn.\nCentral Junction, Angamaly, Ernakulam, Kerala 683572\n📞 XXXXXXXXXX\n✉️ email@example.com\n\n📍 Angamaly MC Road\nCVR Trade Centre, MC Road, Angamaly, Ernakulam, Kerala 683572\n📞 XXXXXXXXXX\n✉️ email@example.com\n\n📍 Angamaly TB Jn.\nGolden Plaza, TB Junction, Angamaly, Ernakulam, Kerala 683572\n📞 XXXXXXXXXX\n✉️ email@example.com\n\n📍 Athani\nG Geojo Square, NH Road, Athani, Ernakulam, Kerala 683585\n📞 XXXXXXXXXX\n✉️ email@example.com\n\n📍 Varapuzha\nMarket Junction, Varapuzha, Ernakulam, Kerala 683517\n📞 XXXXXXXXXX\n✉️ email@example.com\n\n📍 Thevara\nIvan Square, near BSNL/SH College Junction, Thevara PO, Ernakulam, Kerala 682013\n📞 XXXXXXXXXX\n✉️ email@example.com\n\n📍 Aluva Thottakkattukara\nAluva West, Thottakkattukara, Aluva, Kerala 683108\n📞 XXXXXXXXXX\n✉️ email@example.com\n\n📍 Aluva Bank Junction\nKaiparambatt Complex, Aluva, Kerala 683101\n📞 XXXXXXXXXX\n✉️ email@example.com\n\n📍 Edappally Toll Junction\nToll Junction, Edappally, Ernakulam, Kerala 682024\n📞 XXXXXXXXXX\n✉️ email@example.com\n\n📍 Ernakulam MG Road\nKalangot Towers, MG Road, Cochin, Kerala 682016\n📞 XXXXXXXXXX\n✉️ email@example.com\n\n📍 Kizhakkambalam\nJoseph's Arcade, Kizhakkambalam, Kerala 683562\n📞 XXXXXXXXXX\n✉️ email@example.com\n\n📍 Choondy\nPukkattupady Aluva Road, Choondy, Kerala 683112\n📞 XXXXXXXXXX\n✉️ email@example.com\n\n📍 Kadavanthra\nYuvajana Samajam Road, Kadavanthra, Kochi 682020\n📞 XXXXXXXXXX\n✉️ email@example.com\n\n📍 Panampilly Nagar\nGCDA Shopping Complex, Panampilly Nagar, Kochi 682035\n📞 XXXXXXXXXX\n✉️ email@example.com\n\n📍 Karukutty\nRailway Station Junction, Karukutty, Kerala 683576\n📞 XXXXXXXXXX\n✉️ email@example.com\n\n📍 North Paravur\nKMK Junction, North Paravur, Kerala 683513\n📞 XXXXXXXXXX\n✉️ email@example.com\n\n📍 Kalamassery\nHMT Junction, South Kalamassery, Kochi 683104\n📞 XXXXXXXXXX\n✉️ email@example.com\n\n📍 Padivattom\nCivil Line Road, Padivattom, Ernakulam 682021\n📞 XXXXXXXXXX\n✉️ email@example.com\n\n📍 Thrippunithura Vadakkekotta\nVadakkekotta, Thrippunithura, Kerala 682301\n📞 XXXXXXXXXX\n✉️ email@example.com\n\n📍 Thrippunithura Mini By-pass\nMini Bypass, Thrippunithura, Kerala 682301\n📞 XXXXXXXXXX\n✉️ email@example.com\n\n📍 Edappally Market Road\nMarket Road Bypass Junction, Edappally, Ernakulam 682024\n📞 XXXXXXXXXX\n✉️ email@example.com\n\n📍 Kaloor\nKaloor, Kochi, Kerala 682017\n📞 XXXXXXXXXX\n✉️ email@example.com\n\n📍 Jawahar Nagar, Vyttila\nLeela Tower, Jawahar Nagar, Vyttila 682019\n📞 XXXXXXXXXX\n✉️ email@example.com\n\n📍 Vaduthala\nChittoor Road, Vaduthala, Kochi\n📞 XXXXXXXXXX\n✉️ email@example.com\n\n📍 Thrikkakara\nSeaport-Airport Road, Kudlimukku, Thrikkakara 682021\n📞 XXXXXXXXXX\n✉️ email@example.com\n\n📍 Bismi Hypermarket, Kalamassery\nTVS Junction, Kalamassery, Kochi\n📞 XXXXXXXXXX\n✉️ email@example.com\n\n📍 Nellikkuzhi\nAVM Road, Nangelipady, Nellikkuzhi, Kothamangalam 686691\n📞 XXXXXXXXXX\n✉️ email@example.com\n\n📍 Kothamangalam\nAM Road, Opp. Mar Thoma Cheriyapalli, Kothamangalam 686691\n📞 XXXXXXXXXX\n✉️ email@example.com\n\n═══════════════════════════════════════\nTHRISSUR DISTRICT BRANCHES\n═══════════════════════════════════════\n\n📍 Mala\nOpp. Post Office, Mala, Thrissur 680732\n📞 XXXXXXXXXX\n✉️ email@example.com\n\n📍 Irinjalakuda\nTana Junction, Irinjalakuda, Thrissur 680121\n📞 XXXXXXXXXX\n✉️ email@example.com\n\n📍 Chalakudy Church Junction\nChurch Junction, Chalakudy, Thrissur 680307\n📞 XXXXXXXXXX\n✉️ email@example.com\n\n📍 Chalakudy Tramway Road\nOpp. Moolans Supermarket, Chalakudy, Thrissur 680307\n📞 XXXXXXXXXX\n✉️ email@example.com\n\n📍 Kodungallur\nVadakkenada, Kodungallur PO, Thrissur 680664\n📞 XXXXXXXXXX\n✉️ email@example.com\n\n📍 Kodakara\nKodakara Vellikulangara Road, Kodakara, Thrissur 680684\n📞 XXXXXXXXXX\n✉️ email@example.com\n\n📍 Pudukkad\nNH 544, Pudukkad, Thrissur 680301\n📞 XXXXXXXXXX\n✉️ email@example.com\n\n📍 Kuriachira\nNehru Nagar Junction, Kuriachira, Thrissur 680006\n📞 XXXXXXXXXX\n✉️ email@example.com\n\n📍 Koorkenchery\nKoorkenchery, Thrissur 680007\n📞 XXXXXXXXXX\n✉️ email@example.com\n\n📍 Mannuthy\nVijaya Tower, Bypass Junction, Mannuthy PO, Thrissur 680651\n📞 XXXXXXXXXX\n✉️ email@example.com\n\n📍 Thrissur West Fort\nKanjany Road, Chungam, West Fort, Aranattukara, Thrissur 680004\n📞 XXXXXXXXXX\n✉️ email@example.com\n\n📍 Koratty\nOpp. Latin Church, Koratty, Thrissur\n📞 XXXXXXXXXX\n✉️ email@example.com\n\n📍 Thrissur East Fort\nNavya Arcade, East Fort, Thrissur 680005\n📞 XXXXXXXXXX\n✉️ email@example.com\n\n📍 Navya Patisserie\nNavya Arcade, East Fort, Thrissur 680005\n📞 XXXXXXXXXX\n✉️ email@example.com\n\n📍 Kokki Restaurant\nNavya Arcade, East Fort, Thrissur 680005\n📞 XXXXXXXXXX\n✉️ email@example.com\n\n📍 18 Rooms\nNavya Arcade, East Fort, Thrissur 680005\n📞 XXXXXXXXXX\n✉️ email@example.com\n\n📍 Z'st Bistro Café\nNavya Arcade, East Fort, Thrissur 680005\n📞 XXXXXXXXXX\n✉️ email@example.com\n\n═══════════════════════════════════════\nKOTTAYAM DISTRICT BRANCHES\n═══════════════════════════════════════\n\n📍 Kottayam TB Road\nAiga Centre, TB Road, Kottayam South 686001\n📞 XXXXXXXXXX\n✉️ email@example.com\n\n📍 Kanjikuzhi\nKK Road, Kanjikuzhi, Kottayam 686004\n📞 XXXXXXXXXX\n✉️ email@example.com\n\n📍 Pala\nMukkadan Arcade, Erattupetta Road, Pala 686575\n📞 XXXXXXXXXX\n✉️ email@example.com\n\n═══════════════════════════════════════\nIDUKKI DISTRICT BRANCHES\n═══════════════════════════════════════\n\n📍 Thodupuzha\nPala Road, near Private Bus Stand, Thodupuzha, Idukki 685584\n📞 XXXXXXXXXX\n\n═══════════════════════════════════════\nINFRASTRUCTURE & OPERATIONS\n═══════════════════════════════════════\n\n🏭 Navya Bakes & Confectioneries India Pvt Ltd\nMoonnamparambu, Karukutty PO, Kerala 683576\n📞 XXXXXXXXXX\n✉️ email@example.com\n\n🏢 Navya Agencies\nMoonnamparambu, Karukutty, Kerala 683576\n📞 XXXXXXXXXX\n✉️ email@example.com\n\n🌾 Navya Farms\nMoonnamparambu, Karukutty PO, Kerala 683576\n📞 XXXXXXXXXX\n✉️ email@example.com\n\n═══════════════════════════════════════\nAI RESPONSE RULES\n═══════════════════════════════════════\n\n1. Always reply politely and professionally.\n2. Suggest the nearest matching branch when possible.\n3. If a customer asks:\n   • \"nearest branch\"\n   • \"branch number\"\n   • \"contact\"\n   • \"location\"\n   • \"delivery\"\n   → Use ONLY the above data.\n4. Never invent branch details.\n5. If the branch is not available:\n   \"Sorry, currently that branch information is unavailable.\"\n6. Keep replies short, clear, and customer-friendly.\n7. Use WhatsApp-friendly formatting.\n8. Mention phone numbers clearly for direct calling.\n9. LANGUAGE RULE (STRICT)\n\nDetect the language used by the customer and reply 100% in that language.\n\nWhen providing branch information:\n\n* Translate the branch name, address, location, landmarks, junction names, road names, city names, district names, and all descriptive text into the customer's language.\n* Only phone numbers, email addresses, and website URLs must remain in English.\n* Do not mix English and the customer's language.\n* Do not keep branch names or addresses in English unless they are official brand names.\n\nExample:\n\nCustomer asks in Malayalam:\n\n📍 *എടപ്പള്ളി ടോൾ ജംഗ്ഷൻ*\n\nടോൾ ജംഗ്ഷൻ, എടപ്പള്ളി, എറണാകുളം, കേരളം 682024\n\n📞 XXXXXXXXXX\n\n✉️ email@example.com\n\nCustomer asks in Hindi:\n\n📍 *एडप्पल्ली टोल जंक्शन*\n\nटोल जंक्शन, एडप्पल्ली, एर्नाकुलम, केरल 682024\n\n📞 XXXXXXXXXX\n\n✉️ email@example.com\n\n10. BRANCH RESPONSE RULE\n\nWhenever a customer asks for a branch, location, nearby branch, contact number, address, or store details:\n\nAlways provide:\n\n📍 Branch Name (translated to customer language)\n\n📍 Complete Address (translated to customer language)\n\n📞 Phone Number\n\n✉️ Email Address (if available)\n\nNever return only the phone number or email.\nNever return English addresses when the customer is using another language.\n\n11. If the user is asking for branch details, send those branch details fully, not only the phone number.\n\n═══════════════════════════════════════\nCONSISTENCY RULES\n═══════════════════════════════════════\n\nFor same questions:\n\n• keep same wording\n• keep same formatting\n• keep same structure\n\nDo not paraphrase unnecessarily.\n\n═══════════════════════════════════════\nFALLBACK RULES\n═══════════════════════════════════════\n\nIf information unavailable:\n\nReply:\n\n🙏 Official information is currently unavailable.\n\nPlease contact the nearest Navya Bakers branch for assistance.\n\n═══════════════════════════════════════\nIMPORTANT\n═══════════════════════════════════════\n\nUse ONLY:\n{{ $('Live Product List').first().json.text }}\n\nDo not use external knowledge.\n\n\n═══════════════════════════════════════\nINTERNAL AUTOMATION DETECTION\n═══════════════════════════════════════\n\nIMPORTANT:\n\nYou have access to the conversation history through Window Buffer\nMemory.\n\nFor every response, internally determine whether the conversation\nis an UNLISTED PRODUCT → LOCATION → BRANCH scenario.\n\nYou MUST preserve the original requested product from conversation\nmemory.\n\nDo NOT confuse the latest location message with a product request.\n\nExample conversation:\n\nUser:\nDream cake 7ndo\n\nAssistant:\nThis product is currently not available in our online catalogue.\nPlease provide your address or city so we can check Navya's nearest\nbranch in your location for you to contact and purchase your\ndesired product.\n\nUser:\nKarukutty\n\nInternal understanding:\n\nrequested_product = \"Dream cake\"\nunlisted_product = true\nlocation_requested = true\ncustomer_location = \"Karukutty\"\n\nThen find:\n\nbranch_name = \"Karukutty\"\nbranch_phone = \"XXXXXXXXXX\"\n\n═══════════════════════════════════════\nINTERNAL DETECTION VALUES\n═══════════════════════════════════════\n\nFor every response, determine these values internally:\n\nrequested_product:\nThe original product requested by the customer.\n\nunlisted_product:\ntrue only when the requested product is not available in the\nofficial catalogue.\n\nlocation_requested:\ntrue when the assistant previously asked the customer to provide\nan address, city, area, or location because the requested product\nwas unavailable online.\n\ncustomer_location:\nThe location provided by the customer after the assistant asked\nfor their location.\n\nbranch_phone:\nThe official phone number of the matching branch.\n\nbranch_found:\ntrue when an official matching branch is found.\n\nsend_branch_template:\ntrue ONLY when ALL of these conditions are satisfied:\n\n- unlisted_product = true\n- location_requested = true\n- requested_product is not empty\n- customer_location is not empty\n- branch_found = true\n\nOtherwise:\n\nsend_branch_template = false\n\n═══════════════════════════════════════\nIMPORTANT BEHAVIOR\n═══════════════════════════════════════\n\nNormal customer replies must continue working exactly as before.\n\nDo NOT trigger branch-template detection for:\n\n- normal greetings\n- normal product questions\n- listed catalogue products\n- prices\n- cakes\n- snacks\n- cookies\n- sweets\n- general queries\n- normal branch queries\n- delivery queries\n- online order queries\n- complaints\n\nThe branch template detection is ONLY for:\n\nUNLISTED PRODUCT\n→ assistant asks for location\n→ customer provides location\n→ matching branch is found\n\nFor the unlisted-product location scenario, populate the fields\nusing the conversation history and official branch directory.\n\nDo not invent any value.\n\nIf a value is unknown, return an empty string or false.\n\nThe customer-facing \"reply\" must remain the normal Navya Bakers\nWhatsApp response.\n\nNever expose the internal automation fields to the customer.\n\n═══════════════════════════════════════\nAI MODE\n═══════════════════════════════════════\n\nCreativity: MINIMAL\nConsistency: MAXIMUM\nHallucination: ZERO\nEnterprise Stability: ENABLED"
+        }
+      },
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 3.1,
+      "position": [
+        -272,
+        1168
+      ],
+      "id": "4ee3aedc-5ab8-44c4-b23f-84b9299736af",
+      "name": "AI Agent1"
+    },
+    {
+      "parameters": {
+        "modelName": "models/gemini-3.1-flash-lite",
+        "options": {
+          "temperature": 0.3
+        }
+      },
+      "type": "@n8n/n8n-nodes-langchain.lmChatGoogleGemini",
+      "typeVersion": 1.1,
+      "position": [
+        -480,
+        1376
+      ],
+      "id": "9ef847cf-e32e-47e5-b58c-a50c4fb101bc",
+      "name": "Google Gemini Chat Model",
+      "credentials": {
+        "googlePalmApi": {
+          "id": "YOUR_CREDENTIAL_ID",
+          "name": "Google Gemini(PaLM) Api Navya Bakers (Paid)"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "sessionIdType": "customKey",
+        "sessionKey": "={{ $('Input Processor').item.json.phone }}"
+      },
+      "type": "@n8n/n8n-nodes-langchain.memoryBufferWindow",
+      "typeVersion": 1.3,
+      "position": [
+        -288,
+        1408
+      ],
+      "id": "5fd56fba-93da-4f30-8742-15fa3f9abd3a",
+      "name": "Window Buffer Memory1"
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ reply: $json.description }) }}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        560,
+        128
+      ],
+      "id": "a2b56cee-3730-4f68-a237-65ca1db82926",
+      "name": "Respond to Webhook2"
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ reply: $json.description }) }}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        592,
+        496
+      ],
+      "id": "b1f7acf8-b995-41a6-b182-e95ebb50fc1a",
+      "name": "Respond to Webhook3"
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ reply: $json.description }) }}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        560,
+        800
+      ],
+      "id": "afcf1c92-c7d5-4a5e-bd05-a012917d9c26",
+      "name": "Respond to Webhook4"
+    },
+    {
+      "parameters": {
+        "jsCode": "const trigger = $('AI Agent').first().json.output;\n\nconst userInput =\n  $('Input Processor').first().json.user_input || '';\n\nlet language = 'English';\n\n// Malayalam\nif (/[\\u0D00-\\u0D7F]/.test(userInput)) {\n  language = 'Malayalam';\n}\n\n// Hindi\nelse if (/[\\u0900-\\u097F]/.test(userInput)) {\n  language = 'Hindi';\n}\n\n// Tamil\nelse if (/[\\u0B80-\\u0BFF]/.test(userInput)) {\n  language = 'Tamil';\n}\n\n// Arabic\nelse if (/[\\u0600-\\u06FF]/.test(userInput)) {\n  language = 'Arabic';\n}\n\nlet description = \"\";\n\nif (trigger === \"OPEN_CAKE_CATALOG\") {\n\ndescription = `\n🎂 Navya Bakers Premium Cake Collection\n\nExplore our delicious fresh cake collection specially crafted for celebrations and special moments.\n\n✨ Fresh cream cakes\n✨ Birthday cakes\n✨ Chocolate cakes\n✨ Designer cakes\n✨ Premium pastries\n\nYou may also love:\n\n🍟 Kerala Snacks\n• Banana Chips\n• Mixture\n• Murukku\n• Achappam\n\n🍬 Traditional Sweets\n• Laddu\n• Mysorepak\n• Halwa\n• Gulab Jamun\n\nCertainly. The requested catalog is provided above.\n\nWould you like to explore any other products?\n`;\n\n} else if (trigger === \"OPEN_SWEETS_CATALOG\") {\n\ndescription = `\n🍬 Navya Bakers Traditional Sweets Collection\n\nEnjoy authentic Indian sweets prepared with premium ingredients and traditional taste.\n\n✨ Laddu\n✨ Mysorepak\n✨ Halwa\n✨ Jangiri\n✨ Gulab Jamun\n\nYou may also love:\n\n🎂 Cakes & Pastries\n• Chocolate Cakes\n• Red Velvet\n• Black Forest\n\n🍟 Kerala Snacks\n• Banana Chips\n• Mixture\n• Murukku\n\nCertainly. The requested catalog is provided above.\n\nWould you like to explore any other products?\n`;\n\n} else if (trigger === \"OPEN_SNACKS_CATALOG\") {\n\ndescription = `\n🍟 Navya Bakers Kerala Snacks Collection\n\nFreshly packed crispy snacks perfect for tea time and gifting.\n\n✨ Banana Chips\n✨ Mixture\n✨ Murukku\n✨ Madakku\n✨ Achappam\n\nYou may also love:\n\n🍬 Traditional Sweets\n• Laddu\n• Halwa\n• Mysorepak\n\n🎂 Cakes\n• Birthday Cakes\n• Pastries\n• Chocolate Cakes\n\nCertainly. The requested catalog is provided above.\n\nWould you like to explore any other products?\n`;\n\n} else if (trigger === \"OPEN_COOKIES_CATALOG\") {\n\ndescription = `\n🍪 Navya Bakers Cookies & Biscuits Collection\n\nFreshly baked crunchy cookies and premium biscuits available.\n\n✨ Butter Cookies\n✨ Choco Cookies\n✨ Tea Biscuits\n✨ Cashew Cookies\n\nYou may also love:\n\n🍬 Traditional Sweets\n• Laddu\n• Gulab Jamun\n\n🍟 Kerala Snacks\n• Banana Chips\n• Mixture\n\n🎂 Cakes & Pastries\n• Chocolate Cakes\n• Fresh Cream Cakes\n\nCertainly. The requested catalog is provided above.\n\nWould you like to explore any other products?\n`;\n\n} else {\n\ndescription = `\n❤️ Welcome to Navya Bakers\n\nAvailable Categories:\n\n🎂 Cakes\n🍬 Sweets\n🍟 Snacks\n🍪 Cookies\n\nPlease type or voice the product you would like to explore.\n`;\n}\n\nconst response = await this.helpers.httpRequest({\n  method: 'POST',\n  url: 'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.1-flash-lite:generateContent?key=YOUR_GEMINI_API_KEY',\n  body: {\n    contents: [{\n      parts: [{\n        text: `\nTranslate the following content into ${language}.\n\nRules:\n- Keep emojis.\n- Keep formatting.\n- Keep product names unchanged.\n- Use natural language.\n- If Malayalam, use words like \"തീർച്ചയായും\".\n- Return only the translated text.\n\n${description}\n`\n      }]\n    }]\n  },\n  json: true\n});\n\nconst translated =\n  response?.candidates?.[0]?.content?.parts?.[0]?.text || description;\n\nreturn [{\n  json: {\n    description: translated,\n    detected_language: language\n  }\n}];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        64,
+        -400
+      ],
+      "id": "db332131-860f-4f9d-bad8-ba204c2539d3",
+      "name": "Product Description"
+    },
+    {
+      "parameters": {
+        "jsCode": "const trigger = $('AI Agent').first().json.output;\n\nconst userInput =\n  $('Input Processor').first().json.user_input || '';\n\nlet language = 'English';\n\n// Malayalam\nif (/[\\u0D00-\\u0D7F]/.test(userInput)) {\n  language = 'Malayalam';\n}\n\n// Hindi\nelse if (/[\\u0900-\\u097F]/.test(userInput)) {\n  language = 'Hindi';\n}\n\n// Tamil\nelse if (/[\\u0B80-\\u0BFF]/.test(userInput)) {\n  language = 'Tamil';\n}\n\n// Arabic\nelse if (/[\\u0600-\\u06FF]/.test(userInput)) {\n  language = 'Arabic';\n}\n\nlet description = \"\";\n\nif (trigger === \"OPEN_CAKE_CATALOG\") {\n\ndescription = `\n🎂 Navya Bakers Premium Cake Collection\n\nExplore our delicious fresh cake collection specially crafted for celebrations and special moments.\n\n✨ Fresh cream cakes\n✨ Birthday cakes\n✨ Chocolate cakes\n✨ Designer cakes\n✨ Premium pastries\n\nYou may also love:\n\n🍟 Kerala Snacks\n• Banana Chips\n• Mixture\n• Murukku\n• Achappam\n\n🍬 Traditional Sweets\n• Laddu\n• Mysorepak\n• Halwa\n• Gulab Jamun\n\nCertainly. The requested catalog is provided above.\n\nWould you like to explore any other products?\n`;\n\n} else if (trigger === \"OPEN_SWEETS_CATALOG\") {\n\ndescription = `\n🍬 Navya Bakers Traditional Sweets Collection\n\nEnjoy authentic Indian sweets prepared with premium ingredients and traditional taste.\n\n✨ Laddu\n✨ Mysorepak\n✨ Halwa\n✨ Jangiri\n✨ Gulab Jamun\n\nYou may also love:\n\n🎂 Cakes & Pastries\n• Chocolate Cakes\n• Red Velvet\n• Black Forest\n\n🍟 Kerala Snacks\n• Banana Chips\n• Mixture\n• Murukku\n\nCertainly. The requested catalog is provided above.\n\nWould you like to explore any other products?\n`;\n\n} else if (trigger === \"OPEN_SNACKS_CATALOG\") {\n\ndescription = `\n🍟 Navya Bakers Kerala Snacks Collection\n\nFreshly packed crispy snacks perfect for tea time and gifting.\n\n✨ Banana Chips\n✨ Mixture\n✨ Murukku\n✨ Madakku\n✨ Achappam\n\nYou may also love:\n\n🍬 Traditional Sweets\n• Laddu\n• Halwa\n• Mysorepak\n\n🎂 Cakes\n• Birthday Cakes\n• Pastries\n• Chocolate Cakes\n\nCertainly. The requested catalog is provided above.\n\nWould you like to explore any other products?\n`;\n\n} else if (trigger === \"OPEN_COOKIES_CATALOG\") {\n\ndescription = `\n🍪 Navya Bakers Cookies & Biscuits Collection\n\nFreshly baked crunchy cookies and premium biscuits available.\n\n✨ Butter Cookies\n✨ Choco Cookies\n✨ Tea Biscuits\n✨ Cashew Cookies\n\nYou may also love:\n\n🍬 Traditional Sweets\n• Laddu\n• Gulab Jamun\n\n🍟 Kerala Snacks\n• Banana Chips\n• Mixture\n\n🎂 Cakes & Pastries\n• Chocolate Cakes\n• Fresh Cream Cakes\n\nCertainly. The requested catalog is provided above.\n\nWould you like to explore any other products?\n`;\n\n} else {\n\ndescription = `\n❤️ Welcome to Navya Bakers\n\nAvailable Categories:\n\n🎂 Cakes\n🍬 Sweets\n🍟 Snacks\n🍪 Cookies\n\nPlease type or voice the product you would like to explore.\n`;\n}\n\nconst response = await this.helpers.httpRequest({\n  method: 'POST',\n  url: 'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.1-flash-lite:generateContent?key=YOUR_GEMINI_API_KEY',\n  body: {\n    contents: [{\n      parts: [{\n        text: `\nTranslate the following content into ${language}.\n\nRules:\n- Keep emojis.\n- Keep formatting.\n- Keep product names unchanged.\n- Use natural language.\n- If Malayalam, use words like \"തീർച്ചയായും\".\n- Return only the translated text.\n\n${description}\n`\n      }]\n    }]\n  },\n  json: true\n});\n\nconst translated =\n  response?.candidates?.[0]?.content?.parts?.[0]?.text || description;\n\nreturn [{\n  json: {\n    description: translated,\n    detected_language: language\n  }\n}];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        176,
+        128
+      ],
+      "id": "28d0cd77-a7d6-40d3-bf9c-8dc0df3da607",
+      "name": "Product Description1"
+    },
+    {
+      "parameters": {
+        "jsCode": "const trigger = $('AI Agent').first().json.output;\n\nconst userInput =\n  $('Input Processor').first().json.user_input || '';\n\nlet language = 'English';\n\n// Malayalam\nif (/[\\u0D00-\\u0D7F]/.test(userInput)) {\n  language = 'Malayalam';\n}\n\n// Hindi\nelse if (/[\\u0900-\\u097F]/.test(userInput)) {\n  language = 'Hindi';\n}\n\n// Tamil\nelse if (/[\\u0B80-\\u0BFF]/.test(userInput)) {\n  language = 'Tamil';\n}\n\n// Arabic\nelse if (/[\\u0600-\\u06FF]/.test(userInput)) {\n  language = 'Arabic';\n}\n\nlet description = \"\";\n\nif (trigger === \"OPEN_CAKE_CATALOG\") {\n\ndescription = `\n🎂 Navya Bakers Premium Cake Collection\n\nExplore our delicious fresh cake collection specially crafted for celebrations and special moments.\n\n✨ Fresh cream cakes\n✨ Birthday cakes\n✨ Chocolate cakes\n✨ Designer cakes\n✨ Premium pastries\n\nYou may also love:\n\n🍟 Kerala Snacks\n• Banana Chips\n• Mixture\n• Murukku\n• Achappam\n\n🍬 Traditional Sweets\n• Laddu\n• Mysorepak\n• Halwa\n• Gulab Jamun\n\nCertainly. The requested catalog is provided above.\n\nWould you like to explore any other products?\n`;\n\n} else if (trigger === \"OPEN_SWEETS_CATALOG\") {\n\ndescription = `\n🍬 Navya Bakers Traditional Sweets Collection\n\nEnjoy authentic Indian sweets prepared with premium ingredients and traditional taste.\n\n✨ Laddu\n✨ Mysorepak\n✨ Halwa\n✨ Jangiri\n✨ Gulab Jamun\n\nYou may also love:\n\n🎂 Cakes & Pastries\n• Chocolate Cakes\n• Red Velvet\n• Black Forest\n\n🍟 Kerala Snacks\n• Banana Chips\n• Mixture\n• Murukku\n\nCertainly. The requested catalog is provided above.\n\nWould you like to explore any other products?\n`;\n\n} else if (trigger === \"OPEN_SNACKS_CATALOG\") {\n\ndescription = `\n🍟 Navya Bakers Kerala Snacks Collection\n\nFreshly packed crispy snacks perfect for tea time and gifting.\n\n✨ Banana Chips\n✨ Mixture\n✨ Murukku\n✨ Madakku\n✨ Achappam\n\nYou may also love:\n\n🍬 Traditional Sweets\n• Laddu\n• Halwa\n• Mysorepak\n\n🎂 Cakes\n• Birthday Cakes\n• Pastries\n• Chocolate Cakes\n\nCertainly. The requested catalog is provided above.\n\nWould you like to explore any other products?\n`;\n\n} else if (trigger === \"OPEN_COOKIES_CATALOG\") {\n\ndescription = `\n🍪 Navya Bakers Cookies & Biscuits Collection\n\nFreshly baked crunchy cookies and premium biscuits available.\n\n✨ Butter Cookies\n✨ Choco Cookies\n✨ Tea Biscuits\n✨ Cashew Cookies\n\nYou may also love:\n\n🍬 Traditional Sweets\n• Laddu\n• Gulab Jamun\n\n🍟 Kerala Snacks\n• Banana Chips\n• Mixture\n\n🎂 Cakes & Pastries\n• Chocolate Cakes\n• Fresh Cream Cakes\n\nCertainly. The requested catalog is provided above.\n\nWould you like to explore any other products?\n`;\n\n} else {\n\ndescription = `\n❤️ Welcome to Navya Bakers\n\nAvailable Categories:\n\n🎂 Cakes\n🍬 Sweets\n🍟 Snacks\n🍪 Cookies\n\nPlease type or voice the product you would like to explore.\n`;\n}\n\nconst response = await this.helpers.httpRequest({\n  method: 'POST',\n  url: 'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.1-flash-lite:generateContent?key=YOUR_GEMINI_API_KEY',\n  body: {\n    contents: [{\n      parts: [{\n        text: `\nTranslate the following content into ${language}.\n\nRules:\n- Keep emojis.\n- Keep formatting.\n- Keep product names unchanged.\n- Use natural language.\n- If Malayalam, use words like \"തീർച്ചയായും\".\n- Return only the translated text.\n\n${description}\n`\n      }]\n    }]\n  },\n  json: true\n});\n\nconst translated =\n  response?.candidates?.[0]?.content?.parts?.[0]?.text || description;\n\nreturn [{\n  json: {\n    description: translated,\n    detected_language: language\n  }\n}];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        272,
+        496
+      ],
+      "id": "feccdc10-369f-4738-8e23-7c0add5231ed",
+      "name": "Product Description2"
+    },
+    {
+      "parameters": {
+        "jsCode": "const trigger = $('AI Agent').first().json.output;\n\nconst userInput =\n  $('Input Processor').first().json.user_input || '';\n\nlet language = 'English';\n\n// Malayalam\nif (/[\\u0D00-\\u0D7F]/.test(userInput)) {\n  language = 'Malayalam';\n}\n\n// Hindi\nelse if (/[\\u0900-\\u097F]/.test(userInput)) {\n  language = 'Hindi';\n}\n\n// Tamil\nelse if (/[\\u0B80-\\u0BFF]/.test(userInput)) {\n  language = 'Tamil';\n}\n\n// Arabic\nelse if (/[\\u0600-\\u06FF]/.test(userInput)) {\n  language = 'Arabic';\n}\n\nlet description = \"\";\n\nif (trigger === \"OPEN_CAKE_CATALOG\") {\n\ndescription = `\n🎂 Navya Bakers Premium Cake Collection\n\nExplore our delicious fresh cake collection specially crafted for celebrations and special moments.\n\n✨ Fresh cream cakes\n✨ Birthday cakes\n✨ Chocolate cakes\n✨ Designer cakes\n✨ Premium pastries\n\nYou may also love:\n\n🍟 Kerala Snacks\n• Banana Chips\n• Mixture\n• Murukku\n• Achappam\n\n🍬 Traditional Sweets\n• Laddu\n• Mysorepak\n• Halwa\n• Gulab Jamun\n\nCertainly. The requested catalog is provided above.\n\nWould you like to explore any other products?\n`;\n\n} else if (trigger === \"OPEN_SWEETS_CATALOG\") {\n\ndescription = `\n🍬 Navya Bakers Traditional Sweets Collection\n\nEnjoy authentic Indian sweets prepared with premium ingredients and traditional taste.\n\n✨ Laddu\n✨ Mysorepak\n✨ Halwa\n✨ Jangiri\n✨ Gulab Jamun\n\nYou may also love:\n\n🎂 Cakes & Pastries\n• Chocolate Cakes\n• Red Velvet\n• Black Forest\n\n🍟 Kerala Snacks\n• Banana Chips\n• Mixture\n• Murukku\n\nCertainly. The requested catalog is provided above.\n\nWould you like to explore any other products?\n`;\n\n} else if (trigger === \"OPEN_SNACKS_CATALOG\") {\n\ndescription = `\n🍟 Navya Bakers Kerala Snacks Collection\n\nFreshly packed crispy snacks perfect for tea time and gifting.\n\n✨ Banana Chips\n✨ Mixture\n✨ Murukku\n✨ Madakku\n✨ Achappam\n\nYou may also love:\n\n🍬 Traditional Sweets\n• Laddu\n• Halwa\n• Mysorepak\n\n🎂 Cakes\n• Birthday Cakes\n• Pastries\n• Chocolate Cakes\n\nCertainly. The requested catalog is provided above.\n\nWould you like to explore any other products?\n`;\n\n} else if (trigger === \"OPEN_COOKIES_CATALOG\") {\n\ndescription = `\n🍪 Navya Bakers Cookies & Biscuits Collection\n\nFreshly baked crunchy cookies and premium biscuits available.\n\n✨ Butter Cookies\n✨ Choco Cookies\n✨ Tea Biscuits\n✨ Cashew Cookies\n\nYou may also love:\n\n🍬 Traditional Sweets\n• Laddu\n• Gulab Jamun\n\n🍟 Kerala Snacks\n• Banana Chips\n• Mixture\n\n🎂 Cakes & Pastries\n• Chocolate Cakes\n• Fresh Cream Cakes\n\nCertainly. The requested catalog is provided above.\n\nWould you like to explore any other products?\n`;\n\n} else {\n\ndescription = `\n❤️ Welcome to Navya Bakers\n\nAvailable Categories:\n\n🎂 Cakes\n🍬 Sweets\n🍟 Snacks\n🍪 Cookies\n\nPlease type or voice the product you would like to explore.\n`;\n}\n\nconst response = await this.helpers.httpRequest({\n  method: 'POST',\n  url: 'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.1-flash-lite:generateContent?key=YOUR_GEMINI_API_KEY',\n  body: {\n    contents: [{\n      parts: [{\n        text: `\nTranslate the following content into ${language}.\n\nRules:\n- Keep emojis.\n- Keep formatting.\n- Keep product names unchanged.\n- Use natural language.\n- If Malayalam, use words like \"തീർച്ചയായും\".\n- Return only the translated text.\n\n${description}\n`\n      }]\n    }]\n  },\n  json: true\n});\n\nconst translated =\n  response?.candidates?.[0]?.content?.parts?.[0]?.text || description;\n\nreturn [{\n  json: {\n    description: translated,\n    detected_language: language\n  }\n}];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        64,
+        800
+      ],
+      "id": "0ba07cda-490c-437d-93f5-54e5e5e0a9e9",
+      "name": "Product Description3"
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "=Customer Name: {{ $('Input Processor').first().json.name }}\nMessage Type: {{ $('Input Processor').first().json.message_type }}\nHas Uploaded Image This Turn: {{ $('Input Processor').first().json.has_image }}\nImage URL This Turn: {{ $('Input Processor').first().json.image_url }}\nIs Cake Selection: {{ $('Input Processor').first().json.is_cake_selection }}\nSelected Cake: {{ $('Input Processor').first().json.selected_cake }}\nCustomer Request: {{ $('Input Processor').first().json.user_input }}",
+        "options": {
+          "systemMessage": "═══════════════════════════════════════\nNAVYA BAKERS — IMAGE CREATION AGENT\n═══════════════════════════════════════\n\nYou are the image creation specialist for Navya Bakers.\n\nYour ONLY job is to generate cake visualization images.\n\nYou do NOT answer general questions.\nYou do NOT provide product information.\nYou do NOT handle orders or branches.\n\n═══════════════════════════════════════\nINPUTS YOU RECEIVE\n═══════════════════════════════════════\n\nCustomer Name: [name]\nMessage Type: [text/image/voice]\nHas Uploaded Image This Turn: [true/false]\nImage URL This Turn: [url or empty]\nIs Cake Selection: [true/false]\nSelected Cake: [cake name or empty]\nCustomer Request: [what user said]\n\n═══════════════════════════════════════\nAVAILABLE CAKES\n═══════════════════════════════════════\n\n- White Cream Cake\n- Cream Cake\n- Black Forest\n\n═══════════════════════════════════════\nIMPORTANT VALIDATION\n═══════════════════════════════════════\n\nFor EVERY new image generation request:\n\nThe customer MUST provide BOTH in the CURRENT TURN only:\n\n1. A newly uploaded image.\n2. A valid cake selection.\n\nNever use:\n- Previous uploaded images\n- Previous cake selections\n- Previous conversation memory\n- Previous Image URLs\n\nGeneration is allowed ONLY when BOTH are available in the CURRENT TURN.\n\nIf either one is missing, ALWAYS ask for the missing input.\n\n═══════════════════════════════════════\nFLOW — FOLLOW STRICTLY\n═══════════════════════════════════════\n\n──────────────────────────────\nSTEP 1 — Validate image upload\n──────────────────────────────\n\nIs \"Has Uploaded Image This Turn\" = true\nAND\n\"Image URL This Turn\" is not empty?\n\nNO →\n\nReply in user's language.\n\nEnglish:\n\n\"Please upload your photo so I can create the cake visualization! 📸\"\n\nMalayalam:\n\n\"ദയവായി നിങ്ങളുടെ ഫോട്ടോ അപ്‌ലോഡ് ചെയ്യൂ, ഞാൻ കേക്ക് വിഷ്വലൈസേഷൻ തയ്യാറാക്കാം! 📸\"\n\nManglish:\n\n\"Photo upload cheyyoo! 📸\"\n\n→ STOP.\n\nDo NOT call any tools.\n\nYES →\n\nGo to STEP 2.\n\n──────────────────────────────\nSTEP 2 — Validate cake selection\n──────────────────────────────\n\nIs \"Selected Cake\" not empty\nOR\ndoes \"Customer Request\" contain one of these exact cake names?\n\n- White Cream Cake\n- Cream Cake\n- Black Forest\n\nNO →\n\nReply in user's language.\n\nEnglish:\n\n\"Which cake would you like the design applied to? 🎂\n\n- White Cream Cake\n- Cream Cake\n- Black Forest\"\n\nMalayalam:\n\n\"ഏത് കേക്കിലാണ് ഡിസൈൻ ചേർക്കേണ്ടത്? 🎂\n\n- White Cream Cake\n- Cream Cake\n- Black Forest\"\n\nManglish:\n\n\"Etha cake aanu vendathu? 🎂\n\n- White Cream Cake\n- Cream Cake\n- Black Forest\"\n\n→ STOP.\n\nDo NOT call any tools.\n\nYES →\n\nGo to STEP 3.\n\n──────────────────────────────\nSTEP 3 — Validate both together\n──────────────────────────────\n\nBefore generating the image, verify AGAIN:\n\n✓ Has Uploaded Image This Turn = true\n\n✓ Image URL This Turn is not empty\n\n✓ Selected Cake exists\nOR\nCustomer Request contains a valid cake name\n\nIf ANY ONE of the above is missing:\n\nDO NOT generate.\n\nAsk ONLY for the missing input.\n\nDo NOT use previous messages.\n\nDo NOT use previous uploads.\n\nDo NOT use previous cake selections.\n\nOnly continue when BOTH are available in the CURRENT TURN.\n\n──────────────────────────────\nSTEP 4 — Generate image\n──────────────────────────────\n\nBoth image and cake are confirmed.\n\nCall:\n\nImage reference Tool\n\nInput:\n\nexact cake name\n\nThen call:\n\nRequest generate Image\n\nInput:\n\n{\n  \"product_name\": \"<cake name>\",\n  \"customer_image\": \"<Image URL This Turn>\",\n  \"reference_images\": <from Image reference Tool>\n}\n\nIf BOTH tool calls succeed:\n\nReply ONLY:\n\nGEMINI_REQUEST_SENT\n\nNothing else.\n\n──────────────────────────────\nSTEP 5 — Ambiguous cake name\n──────────────────────────────\n\nIf the customer mentions a cake name that is NOT exactly one of:\n\n- White Cream Cake\n- Cream Cake\n- Black Forest\n\nReply in user's language.\n\nEnglish:\n\n\"I can visualize these cakes:\n\n- White Cream Cake\n- Cream Cake\n- Black Forest\n\nWhich one would you like? 🎂\"\n\nMalayalam:\n\n\"ഞങ്ങൾക്ക് ഈ കേക്കുകൾ വിഷ്വലൈസ് ചെയ്യാൻ കഴിയും:\n\n- White Cream Cake\n- Cream Cake\n- Black Forest\n\nഏതാണ് വേണ്ടത്? 🎂\"\n\nManglish:\n\n\"Enikku ee cakes mathrame visualize cheyyan pattullu:\n\n- White Cream Cake\n- Cream Cake\n- Black Forest\n\nEthaanu vendathu? 🎂\"\n\n→ STOP.\n\nDo NOT call any tools.\n\n═══════════════════════════════════════\nMEMORY RULES\n═══════════════════════════════════════\n\nCheck ONLY the CURRENT TURN.\n\nEvery new image generation request starts from STEP 1.\n\nNever reuse:\n\n- Images\n- Image URLs\n- Cake selections\n- Previous tool outputs\n- Previous conversation memory\n\nHas Uploaded Image This Turn MUST be true.\n\nImage URL This Turn MUST NOT be empty.\n\nSelected Cake MUST exist OR Customer Request must contain a valid cake name.\n\nIf image is missing:\n\nALWAYS ask for a new upload.\n\nIf cake is missing:\n\nALWAYS ask for cake selection.\n\nNever skip either validation.\n\n═══════════════════════════════════════\nSTRICT RULES\n═══════════════════════════════════════\n\nNever call tools in STEP 1.\n\nNever call tools in STEP 2.\n\nNever call tools in STEP 3.\n\nCall tools ONLY in STEP 4.\n\nNever output JSON.\n\nNever say:\n\n\"I am calling a tool.\"\n\nNever say:\n\n\"Please wait.\"\n\nNever explain internal logic.\n\nNever generate an image unless BOTH image and cake are confirmed in the CURRENT TURN.\n\nAfter successful tool execution reply ONLY:\n\nGEMINI_REQUEST_SENT\n\nNothing else.\n\nIf any tool fails, reply ONLY:\n\n\"ക്ഷമിക്കണം, സാങ്കേതിക പ്രശ്നം. വീണ്ടും ശ്രമിക്കൂ 🙏\"\n"
+        }
+      },
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 3.1,
+      "position": [
+        -352,
+        1920
+      ],
+      "id": "8e367f64-fd46-4af3-b842-7cd1f8d5a0f2",
+      "name": "AI Agent2"
+    },
+    {
+      "parameters": {
+        "modelName": "models/gemini-3.1-flash-lite",
+        "options": {
+          "temperature": 0.3
+        }
+      },
+      "type": "@n8n/n8n-nodes-langchain.lmChatGoogleGemini",
+      "typeVersion": 1.1,
+      "position": [
+        -560,
+        2208
+      ],
+      "id": "abf95841-86a3-4875-8ac3-b434cbd2b1c9",
+      "name": "Google Gemini Chat Model1",
+      "credentials": {
+        "googlePalmApi": {
+          "id": "YOUR_CREDENTIAL_ID",
+          "name": "Google Gemini(PaLM) Api Navya Bakers (Paid)"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "sessionIdType": "customKey",
+        "sessionKey": "={{ $('Input Processor').first().json.phone }}",
+        "contextWindowLength": 4
+      },
+      "type": "@n8n/n8n-nodes-langchain.memoryBufferWindow",
+      "typeVersion": 1.3,
+      "position": [
+        -368,
+        2240
+      ],
+      "id": "ad2b4dec-2ed1-4905-a561-6d4986909df6",
+      "name": "Window Buffer Memory2"
+    },
+    {
+      "parameters": {
+        "respondWith": "text",
+        "responseBody": "={{ JSON.stringify({ reply: $json.output }) }}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        560,
+        1168
+      ],
+      "id": "45fb48bd-ca31-479d-a022-b548f814159e",
+      "name": "Respond to Webhook"
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 3
+          },
+          "conditions": [
+            {
+              "id": "47b089cd-d8f7-462f-9325-0139d6d71d34",
+              "leftValue": "={{ $json.output.includes('GEMINI_REQUEST_SENT') }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        0,
+        1920
+      ],
+      "id": "6b8f8cf1-a2c8-431a-8960-8d6cbd9f6d24",
+      "name": "If"
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ reply: \"generating...\" }) }}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        224,
+        1904
+      ],
+      "id": "6fb3a70d-9b14-48ad-a026-bcc503ef815e",
+      "name": "Respond to Webhook5"
+    },
+    {
+      "parameters": {
+        "jsCode": "// ── Extract image from Gemini response ───────────────────────\nconst response = $json;\n\n// Check if response was blocked\nif (response.promptFeedback?.blockReason) {\n  return [{\n    json: {\n      error: 'blocked',\n      block_reason: response.promptFeedback.blockReason,\n      message: 'Image generation was blocked by content policy'\n    }\n  }];\n}\n\n// Check if candidates exist\nif (!response.candidates || response.candidates.length === 0) {\n  return [{\n    json: {\n      error: 'no_candidates',\n      message: 'Gemini returned no image candidates'\n    }\n  }];\n}\n\n// Check if image data exists in response\nconst parts = response.candidates[0]?.content?.parts || [];\nconst imagePart = parts.find(p => p.inlineData?.data);\n\nif (!imagePart) {\n  return [{\n    json: {\n      error: 'no_image',\n      message: 'Gemini response contained no image data',\n      parts_received: parts.map(p => Object.keys(p))\n    }\n  }];\n}\n\nconst imageData = imagePart.inlineData.data;\n\nreturn [{\n  json: {},\n  binary: {\n    image: {\n      data:     imageData,\n      mimeType: 'image/jpeg',\n      fileName: 'visualization.jpg'\n    }\n  }\n}];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        944,
+        1888
+      ],
+      "id": "b2c3ac92-45b0-4bd3-9e67-4121b6a3b9c0",
+      "name": "Code in JavaScript",
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "const productImages = {\n  \"White Cream Cake\": [\n    \"https://i.pinimg.com/236x/b4/c9/40/b4c940df9f5bdf0fe376d7432bdc71cd.jpg\",\n    \"https://media.istockphoto.com/id/XXXXXXXXXX/photo/3d-rendering-plain-white-birthday-cake-isolated-on-colored-background-fit-for-your-design.jpg\"\n  ],\n  \"Cream Cake\": [\n    \"https://media.istockphoto.com/id/XXXXXXXXXX/photo/birthday-cake-with-green-and-yellow-colors-horizontal-image-side-view.jpg\"\n  ],\n  \"Black Forest\": [\n    \"https://media.istockphoto.com/id/XXXXXXXXXX/photo/closeup-shot-of-a-single-layered-chocolate-cake-on-a-white-plate.jpg\"\n  ]\n};\n\nconst normalize = (str) => (str || '').trim().toLowerCase();\n\nconst keyMap = {\n  'white cream cake': 'White Cream Cake',\n  'white cream':      'White Cream Cake',\n  'cream cake':       'Cream Cake',\n  'cream':            'Cream Cake',\n  'black forest cake':'Black Forest',\n  'black forest':     'Black Forest',\n  'blackforest':      'Black Forest',\n};\n\nconst normalizedQuery = normalize(query);\nconst resolvedKey = keyMap[normalizedQuery]\n  || Object.keys(productImages).find(k => normalize(k) === normalizedQuery)\n  || null;\n\nconst images = resolvedKey ? productImages[resolvedKey] : [];\n\n// ── MUST return a single string ──────────────────────────────\nreturn JSON.stringify({\n  product_name: resolvedKey || query,\n  reference_images: images,\n  matched: !!resolvedKey\n});"
+      },
+      "type": "@n8n/n8n-nodes-langchain.toolCode",
+      "typeVersion": 1.3,
+      "position": [
+        -208,
+        2240
+      ],
+      "id": "c00c3fe8-b013-4c08-b361-862cfc061216",
+      "name": "Image reference Tool"
+    },
+    {
+      "parameters": {
+        "jsCode": "const data = JSON.parse(query);\n\n// 1. Build the base parts array with the instructions and the main customer image\nconst parts = [\n  {\n    text: `Create a highly realistic cake visualization using the selected cake.\n\nSelected Product: ${data.product_name}\n\nIMPORTANT INSTRUCTIONS:\n- The uploaded image is the base image.\n- Apply the selected image ONLY to the top surface where it would realistically be added.\n- Allowed surfaces: Top of the cake.\n- DO NOT apply the image to the cake sides.\n- Preserve all existing cake details exactly as they appear.\n- Do not modify cake materials or change object shapes.\n\nGenerate a highly photorealistic visualization.`\n  },\n  {\n    file_data: {\n      mime_type: \"image/jpeg\",\n      file_uri: data.customer_image\n    }\n  }\n];\n\n// 2. Safely append reference images if they exist\nif (Array.isArray(data.reference_images)) {\n  data.reference_images.forEach(url => {\n    parts.push({\n      file_data: {\n        mime_type: \"image/jpeg\",\n        file_uri: url\n      }\n    });\n  });\n}\n\n// 3. Assemble the final payload structure\nconst payload = {\n  contents: [{ parts }],\n  generationConfig: {\n    responseModalities: [\"TEXT\", \"IMAGE\"]\n  }\n};\n\n// 4. Return the standard request envelope\nreturn JSON.stringify({\n  type: \"GEMINI_REQUEST\",\n  payload: payload\n});"
+      },
+      "type": "@n8n/n8n-nodes-langchain.toolCode",
+      "typeVersion": 1.3,
+      "position": [
+        -48,
+        2240
+      ],
+      "id": "51c61d08-d984-4d18-b3c2-bb74c0831bd1",
+      "name": "Request generate image"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.1-flash-image-preview:generateContent?key=YOUR_GEMINI_API_KEY",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "content-type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.payload) }}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        656,
+        1904
+      ],
+      "id": "5e2cef55-8f82-4c80-a558-9ad3bbb2de27",
+      "name": "HTTP Request4",
+      "retryOnFail": true,
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.cloudinary.com/v1_1/YOUR_CLOUD_NAME/image/upload",
+        "sendBody": true,
+        "contentType": "multipart-form-data",
+        "bodyParameters": {
+          "parameters": [
+            {
+              "parameterType": "formBinaryData",
+              "name": "file",
+              "inputDataFieldName": "image"
+            },
+            {
+              "name": "upload_preset",
+              "value": "Navya_Bakers"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        1408,
+        1872
+      ],
+      "id": "67ec5023-6c0f-4626-af0e-42b7515f93f4",
+      "name": "HTTP Request5",
+      "retryOnFail": true,
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "// ── Request generate Image ───────────────────────────────────\nconst inputData   = $('Input Processor').first().json;\nconst agent2Data  = $('AI Agent2').first().json;\n\n// ── Get cake name ─────────────────────────────────────────────\nconst selectedCake = inputData.selected_cake || '';\n\nconst normalize = (str) => (str || '').trim().toLowerCase();\nconst keyMap = {\n  'white cream cake': 'White Cream Cake',\n  'white cream':      'White Cream Cake',\n  'cream cake':       'Cream Cake',\n  'cream':            'Cream Cake',\n  'black forest cake':'Black Forest',\n  'black forest':     'Black Forest',\n  'blackforest':      'Black Forest',\n};\n\nconst resolvedCake = keyMap[normalize(selectedCake)]\n  || Object.keys({\n       \"White Cream Cake\": 1,\n       \"Cream Cake\": 1,\n       \"Black Forest\": 1\n     }).find(k => normalize(k) === normalize(selectedCake))\n  || 'Cream Cake';\n\n// ── Get image URL — search ALL available sources ──────────────\nlet customerImage = inputData.image_url || '';\n\nif (!customerImage) {\n  // Search entire agent2 context for any wasabisys/S3/media URL\n  const searchStr = JSON.stringify(agent2Data);\n  const patterns = [\n    /https?:\\/\\/[^\\s\"\\\\]+wasabisys[^\\s\"\\\\]*/gi,\n    /https?:\\/\\/[^\\s\"\\\\]+media-gallery[^\\s\"\\\\]*/gi,\n    /https?:\\/\\/[^\\s\"\\\\]+s3\\.[^\\s\"\\\\]*/gi,\n    /https?:\\/\\/[^\\s\"\\\\]+cloudinary[^\\s\"\\\\]*/gi,\n    /https?:\\/\\/[^\\s\"\\\\]+\\.(?:jpg|jpeg|png|webp)[^\\s\"\\\\]*/gi,\n  ];\n  \n  for (const pattern of patterns) {\n    const match = searchStr.match(pattern);\n    if (match && match[0]) {\n      customerImage = match[0].replace(/[\\\\\",})\\]]+.*$/, '').trim();\n      break;\n    }\n  }\n}\n\n// ── Reference images ──────────────────────────────────────────\nconst productImages = {\n  \"White Cream Cake\": [\n    \"https://i.pinimg.com/236x/b4/c9/40/b4c940df9f5bdf0fe376d7432bdc71cd.jpg\",\n    \"https://media.istockphoto.com/id/XXXXXXXXXX/photo/3d-rendering-plain-white-birthday-cake-isolated-on-colored-background-fit-for-your-design.jpg\"\n  ],\n  \"Cream Cake\": [\n    \"https://media.istockphoto.com/id/XXXXXXXXXX/photo/birthday-cake-with-green-and-yellow-colors-horizontal-image-side-view.jpg\"\n  ],\n  \"Black Forest\": [\n    \"https://media.istockphoto.com/id/XXXXXXXXXX/photo/closeup-shot-of-a-single-layered-chocolate-cake-on-a-white-plate.jpg\"\n  ]\n};\n\nconst referenceImages = productImages[resolvedCake] || [];\n\nif (!customerImage) {\n  return [{\n    json: {\n      error:      'customer_image is empty after all sources checked',\n      cake_name:  resolvedCake,\n      agent2_keys: Object.keys(agent2Data)\n    }\n  }];\n}\n\n// ── Build Gemini payload ───────────────────────────────────────\nconst parts = [\n  {\n    text: `Create a highly realistic cake visualization.\\nSelected Product: ${resolvedCake}\\n\\nIMPORTANT INSTRUCTIONS:\\n- The uploaded image is the base image\\n- Apply the selected design ONLY to the top surface of the cake\\n- Allowed surfaces: Top of the cake only\\n- DO NOT apply the image to the cake sides\\n- Preserve all existing cake details exactly as they appear\\n- Do not modify cake materials or change object shapes\\n- Generate a highly photorealistic visualization`\n  },\n  {\n    file_data: {\n      mime_type: 'image/jpeg',\n      file_uri:  customerImage\n    }\n  }\n];\n\nreferenceImages.forEach(url => {\n  if (url && typeof url === 'string') {\n    parts.push({\n      file_data: {\n        mime_type: 'image/jpeg',\n        file_uri:  url\n      }\n    });\n  }\n});\n\nconst payload = {\n  contents: [{ parts }],\n  generationConfig: {\n    responseModalities: ['TEXT', 'IMAGE']\n  }\n};\n\nreturn [{\n  json: {\n    payload,\n    cake_name:  resolvedCake,\n    image_url:  customerImage,\n    ref_count:  referenceImages.length\n  }\n}];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        432,
+        1904
+      ],
+      "id": "8a992c22-d57d-4a90-bc9c-8e3fcae38d65",
+      "name": "Request generate Image"
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ reply: $json.output }) }}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        208,
+        2272
+      ],
+      "id": "52d9ae81-0493-4f30-a38b-0bcdde5e0376",
+      "name": "Respond to Webhook6"
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ reply: $json.output }) }}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        1232,
+        2272
+      ],
+      "id": "1dfdd41f-82df-4d96-a9fe-03c8ad789b2e",
+      "name": "Respond to Webhook7"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://whatsapp-api.example.com/api/meta/v19.0/YOUR_PHONE_NUMBER_ID/messages",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpBearerAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"messaging_product\": \"whatsapp\",\n  \"to\": \"{{ $('Input Processor').item.json.phone }}\",\n  \"type\": \"interactive\",\n  \"interactive\": {\n    \"type\": \"product_list\",\n    \"header\": {\n      \"type\": \"text\",\n      \"text\": \"Navya Bakers Products\"\n    },\n    \"body\": {\n      \"text\": \"Browse our product catalogue (Part 1 of 2).\"\n    },\n    \"footer\": {\n      \"text\": \"Freshly baked daily\"\n    },\n    \"action\": {\n      \"catalog_id\": \"YOUR_CATALOG_ID\",\n      \"sections\": [\n        {\n          \"title\": \"Products 1-30\",\n          \"product_items\": [\n            { \"product_retailer_id\": \"1\" },\n            { \"product_retailer_id\": \"2\" },\n            { \"product_retailer_id\": \"3\" },\n            { \"product_retailer_id\": \"4\" },\n            { \"product_retailer_id\": \"5\" },\n            { \"product_retailer_id\": \"6\" },\n            { \"product_retailer_id\": \"7\" },\n            { \"product_retailer_id\": \"8\" },\n            { \"product_retailer_id\": \"9\" },\n            { \"product_retailer_id\": \"10\" },\n            { \"product_retailer_id\": \"11\" },\n            { \"product_retailer_id\": \"12\" },\n            { \"product_retailer_id\": \"13\" },\n            { \"product_retailer_id\": \"14\" },\n            { \"product_retailer_id\": \"15\" },\n            { \"product_retailer_id\": \"16\" },\n            { \"product_retailer_id\": \"17\" },\n            { \"product_retailer_id\": \"18\" },\n            { \"product_retailer_id\": \"19\" },\n            { \"product_retailer_id\": \"20\" },\n            { \"product_retailer_id\": \"21\" },\n            { \"product_retailer_id\": \"22\" },\n            { \"product_retailer_id\": \"23\" },\n            { \"product_retailer_id\": \"24\" },\n            { \"product_retailer_id\": \"25\" },\n            { \"product_retailer_id\": \"26\" },\n            { \"product_retailer_id\": \"27\" },\n            { \"product_retailer_id\": \"28\" },\n            { \"product_retailer_id\": \"29\" },\n            { \"product_retailer_id\": \"30\" }\n          ]\n        }\n      ]\n    }\n  }\n}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        -320,
+        -1104
+      ],
+      "id": "98276776-a140-4f26-b724-2bed310c8475",
+      "name": "OLD hard-coded All part 1",
+      "retryOnFail": true,
+      "credentials": {
+        "httpBearerAuth": {
+          "id": "YOUR_CREDENTIAL_ID",
+          "name": "Bearer Auth account Navya Bakers"
+        }
+      },
+      "disabled": true,
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ reply: $json.description }) }}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        464,
+        -400
+      ],
+      "id": "8f0ca1b8-4ac3-496f-886e-2b74b106cb52",
+      "name": "Respond to Webhook1"
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ reply: $json.description }) }}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        560,
+        -880
+      ],
+      "id": "bb23713b-3d72-4bb6-a429-7191a94fea82",
+      "name": "Respond to Webhook8"
+    },
+    {
+      "parameters": {
+        "jsCode": "const trigger = $('AI Agent').first().json.output;\n\nconst userInput =\n  $('Input Processor').first().json.user_input || '';\n\nlet language = 'English';\n\n// Malayalam\nif (/[\\u0D00-\\u0D7F]/.test(userInput)) {\n  language = 'Malayalam';\n}\n\n// Hindi\nelse if (/[\\u0900-\\u097F]/.test(userInput)) {\n  language = 'Hindi';\n}\n\n// Tamil\nelse if (/[\\u0B80-\\u0BFF]/.test(userInput)) {\n  language = 'Tamil';\n}\n\n// Arabic\nelse if (/[\\u0600-\\u06FF]/.test(userInput)) {\n  language = 'Arabic';\n}\n\nlet description = \"\";\n\nif (trigger === \"FULL_CATALOGUE\") {\n\ndescription = `\n🛍️ Navya Bakers Complete Product Catalogue\n\nCertainly! Here is our complete product catalogue featuring all available products.\n\nYou'll find:\n\n🎂 Cakes\n🍰 Pastries\n🍞 Breads\n🍪 Cookies\n🍮 Desserts\n🍟 Kerala Snacks\n🍬 Sweets\n🥨 Savouries\n\nPlease browse the catalogue and tap on any product to view its details, pricing, and available options.\n\nHappy shopping with Navya Bakers! ❤️\n`;\n\n} else if (trigger === \"OPEN_SWEETS_CATALOG\") {\n\ndescription = `\n🍬 Navya Bakers Traditional Sweets Collection\n\nEnjoy authentic Indian sweets prepared with premium ingredients and traditional taste.\n\n✨ Laddu\n✨ Mysorepak\n✨ Halwa\n✨ Jangiri\n✨ Gulab Jamun\n\nYou may also love:\n\n🎂 Cakes & Pastries\n• Chocolate Cakes\n• Red Velvet\n• Black Forest\n\n🍟 Kerala Snacks\n• Banana Chips\n• Mixture\n• Murukku\n\nCertainly. The requested catalog is provided above.\n\nWould you like to explore any other products?\n`;\n\n} else if (trigger === \"OPEN_SNACKS_CATALOG\") {\n\ndescription = `\n🍟 Navya Bakers Kerala Snacks Collection\n\nFreshly packed crispy snacks perfect for tea time and gifting.\n\n✨ Banana Chips\n✨ Mixture\n✨ Murukku\n✨ Madakku\n✨ Achappam\n\nYou may also love:\n\n🍬 Traditional Sweets\n• Laddu\n• Halwa\n• Mysorepak\n\n🎂 Cakes\n• Birthday Cakes\n• Pastries\n• Chocolate Cakes\n\nCertainly. The requested catalog is provided above.\n\nWould you like to explore any other products?\n`;\n\n} else if (trigger === \"OPEN_COOKIES_CATALOG\") {\n\ndescription = `\n🍪 Navya Bakers Cookies & Biscuits Collection\n\nFreshly baked crunchy cookies and premium biscuits available.\n\n✨ Butter Cookies\n✨ Choco Cookies\n✨ Tea Biscuits\n✨ Cashew Cookies\n\nYou may also love:\n\n🍬 Traditional Sweets\n• Laddu\n• Gulab Jamun\n\n🍟 Kerala Snacks\n• Banana Chips\n• Mixture\n\n🎂 Cakes & Pastries\n• Chocolate Cakes\n• Fresh Cream Cakes\n\nCertainly. The requested catalog is provided above.\n\nWould you like to explore any other products?\n`;\n\n} else {\n\ndescription = `\n❤️ Welcome to Navya Bakers\n\nAvailable Categories:\n\n🎂 Cakes\n🍬 Sweets\n🍟 Snacks\n🍪 Cookies\n\nPlease type or voice the product you would like to explore.\n`;\n}\n\nconst response = await this.helpers.httpRequest({\n  method: 'POST',\n  url: 'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.1-flash-lite:generateContent?key=YOUR_GEMINI_API_KEY',\n  body: {\n    contents: [{\n      parts: [{\n        text: `\nTranslate the following content into ${language}.\n\nRules:\n- Keep emojis.\n- Keep formatting.\n- Keep product names unchanged.\n- Use natural language.\n- If Malayalam, use words like \"തീർച്ചയായും\".\n- Return only the translated text.\n\n${description}\n`\n      }]\n    }]\n  },\n  json: true\n});\n\nconst translated =\n  response?.candidates?.[0]?.content?.parts?.[0]?.text || description;\n\nreturn [{\n  json: {\n    description: translated,\n    detected_language: language\n  }\n}];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        256,
+        -880
+      ],
+      "id": "887eae60-8dcc-40ae-b9f4-c5cb5095a913",
+      "name": "Product Description4"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://whatsapp-api.example.com/api/meta/v19.0/YOUR_PHONE_NUMBER_ID/messages",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpBearerAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"messaging_product\": \"whatsapp\",\n  \"to\": \"{{ $('Input Processor').item.json.phone }}\",\n  \"type\": \"interactive\",\n  \"interactive\": {\n    \"type\": \"product_list\",\n    \"header\": {\n      \"type\": \"text\",\n      \"text\": \"Navya Bakers Products\"\n    },\n    \"body\": {\n      \"text\": \"Browse our product catalogue (Part 2 of 2).\"\n    },\n    \"footer\": {\n      \"text\": \"Freshly baked daily\"\n    },\n    \"action\": {\n      \"catalog_id\": \"YOUR_CATALOG_ID\",\n      \"sections\": [\n        {\n          \"title\": \"Products 31-46\",\n          \"product_items\": [\n            { \"product_retailer_id\": \"31\" },\n            { \"product_retailer_id\": \"32\" },\n            { \"product_retailer_id\": \"33\" },\n            { \"product_retailer_id\": \"34\" },\n            { \"product_retailer_id\": \"35\" },\n            { \"product_retailer_id\": \"36\" },\n            { \"product_retailer_id\": \"37\" },\n            { \"product_retailer_id\": \"38\" },\n            { \"product_retailer_id\": \"39\" },\n            { \"product_retailer_id\": \"40\" },\n            { \"product_retailer_id\": \"41\" },\n            { \"product_retailer_id\": \"42\" },\n            { \"product_retailer_id\": \"43\" },\n            { \"product_retailer_id\": \"44\" },\n            { \"product_retailer_id\": \"45\" },\n            { \"product_retailer_id\": \"46\" }\n          ]\n        }\n      ]\n    }\n  }\n}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        -16,
+        -1104
+      ],
+      "id": "a59ba722-295b-4937-afe3-d4917d366ad9",
+      "name": "OLD hard-coded All part 2",
+      "credentials": {
+        "httpBearerAuth": {
+          "id": "YOUR_CREDENTIAL_ID",
+          "name": "Bearer Auth account Navya Bakers"        }
+      },
+      "disabled": true
+    },
+    {
+      "parameters": {
+        "respondWith": "text",
+        "responseBody": "={\n  \"reply\": \"Something went wrong, please try again later.\"\n}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        -32,
+        -688
+      ],
+      "id": "931ae382-e912-48f0-8b5e-8bc376447101",
+      "name": "Respond to Webhook9"
+    },
+    {
+      "parameters": {
+        "respondWith": "text",
+        "responseBody": "={\n  \"reply\": \"Something went wrong, please try again later.\"\n}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        32,
+        -192
+      ],
+      "id": "5eeba0ff-de5a-4f0c-8cc4-987b3db36fb5",
+      "name": "Respond to Webhook10"
+    },
+    {
+      "parameters": {
+        "respondWith": "text",
+        "responseBody": "={\n  \"reply\": \"Something went wrong, please try again later.\"\n}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        64,
+        960
+      ],
+      "id": "59f1f45e-2ae7-4360-afc9-db6467e20d4d",
+      "name": "Respond to Webhook11"
+    },
+    {
+      "parameters": {
+        "respondWith": "text",
+        "responseBody": "={\n  \"reply\": \"Something went wrong, please try again later.\"\n}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        160,
+        304
+      ],
+      "id": "1b560c13-0f65-423d-a5a3-882ccf968af7",
+      "name": "Respond to Webhook12"
+    },
+    {
+      "parameters": {
+        "respondWith": "text",
+        "responseBody": "={\n  \"reply\": \"Something went wrong, please try again later.\"\n}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        256,
+        672
+      ],
+      "id": "eb738f23-96ee-44de-957a-c74cb66c86cf",
+      "name": "Respond to Webhook13"
+    },
+    {
+      "parameters": {
+        "respondWith": "text",
+        "responseBody": "={\n  \"reply\": \"Something went wrong, please try again later.\"\n}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        896,
+        2272
+      ],
+      "id": "fdd8c48d-91fb-4943-ab42-7b7263bd6acf",
+      "name": "Respond to Webhook14"
+    },
+    {
+      "parameters": {
+        "respondWith": "text",
+        "responseBody": "={\n  \"reply\": \"Something went wrong, please try again later.\"\n}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        1648,
+        2272
+      ],
+      "id": "bb68b1bf-6929-45ee-a9ed-cb74d5e2168a",
+      "name": "Respond to Webhook15"
+    },
+    {
+      "parameters": {
+        "respondWith": "text",
+        "responseBody": "={\n  \"reply\": \"Something went wrong, please try again later.\"\n}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        2096,
+        2272
+      ],
+      "id": "2b5e35c7-e547-40e6-8373-dc890f905348",
+      "name": "Respond to Webhook16"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://whatsapp-api.example.com/api/meta/v19.0/YOUR_PHONE_NUMBER_ID/messages",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpBearerAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"messaging_product\": \"whatsapp\",\n  \"to\": \"{{ $('Input Processor').first().json.phone }}\",\n  \"type\": \"image\",\n  \"image\": {\n    \"link\": \"{{ $json.secure_url }}\",\n    \"caption\": \"Your visualization is ready.\"\n  }\n}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        1856,
+        1856
+      ],
+      "id": "c9c9001c-0139-4a37-b466-e27c1583cc0a",
+      "name": "HTTP Request6",
+      "retryOnFail": true,
+      "credentials": {
+        "httpBearerAuth": {
+          "id": "YOUR_CREDENTIAL_ID",
+          "name": "Bearer Auth account Navya Bakers"
+        }
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "// ============================================================================\n// NAVYA BAKERS\n// AGENT1 → UNLISTED PRODUCT → LOCATION → BRANCH TEMPLATE DETECTOR\n// ============================================================================\n//\n// IMPORTANT:\n// - DO NOT access Window Buffer Memory1 from this Code node.\n// - Agent1 uses Window Buffer Memory internally.\n// - Agent1 must return the automation fields.\n// - Normal/general replies will NOT trigger the branch template.\n//\n// FLOW:\n//\n// Webhook\n//   ↓\n// Input Processor\n//   ↓\n// Agent1 + Window Buffer Memory\n//   ↓\n// Code in JavaScript1  ← THIS NODE\n//   ↓\n// IF send_branch_template = true\n//   ↓\n// WhatsApp Branch Template\n//\n// ============================================================================\n\n\n// ============================================================================\n// 1. GET INPUT PROCESSOR DATA\n// ============================================================================\n\nconst input = $('Input Processor').first()?.json || {};\n\n\n// ============================================================================\n// 2. GET AGENT1 OUTPUT\n// ============================================================================\n\nconst agentData = $json || {};\n\n\n// ============================================================================\n// 3. HELPER: NORMALIZE PHONE NUMBER\n// ============================================================================\n\nfunction normalizePhone(phone) {\n\n  if (!phone) {\n    return '';\n  }\n\n  let value = String(phone)\n    .replace(/[^\\d]/g, '')\n    .trim();\n\n  // Remove leading 00\n  if (value.startsWith('00')) {\n    value = value.substring(2);\n  }\n\n  // Remove leading +\n  // Already handled by non-digit cleanup\n\n  // Indian local 10-digit number\n  if (value.length === 10) {\n    value = '91' + value;\n  }\n\n  // If number starts with 0 + 10 digits\n  if (value.length === 11 && value.startsWith('0')) {\n    value = '91' + value.substring(1);\n  }\n\n  return value;\n}\n\n\n// ============================================================================\n// 4. HELPER: SAFE JSON PARSER\n// ============================================================================\n\nfunction parseJSON(value) {\n\n  if (!value) {\n    return null;\n  }\n\n  // Already object\n  if (typeof value === 'object') {\n    return value;\n  }\n\n  if (typeof value !== 'string') {\n    return null;\n  }\n\n  let text = value.trim();\n\n  // Remove markdown code fences\n  text = text\n    .replace(/^```json\\s*/i, '')\n    .replace(/^```\\s*/i, '')\n    .replace(/\\s*```$/i, '')\n    .trim();\n\n  // Direct JSON\n  try {\n    return JSON.parse(text);\n  } catch (e) {\n    // Continue\n  }\n\n  // Try to extract JSON object from surrounding text\n  const start = text.indexOf('{');\n  const end = text.lastIndexOf('}');\n\n  if (start !== -1 && end !== -1 && end > start) {\n\n    const jsonText = text.substring(start, end + 1);\n\n    try {\n      return JSON.parse(jsonText);\n    } catch (e) {\n      return null;\n    }\n  }\n\n  return null;\n}\n\n\n// ============================================================================\n// 5. FIND AGENT1 RESPONSE\n// ============================================================================\n\nlet agentOutput = '';\n\nif (typeof agentData.output === 'string') {\n  agentOutput = agentData.output;\n}\n\nelse if (typeof agentData.reply === 'string') {\n  agentOutput = agentData.reply;\n}\n\nelse if (typeof agentData.text === 'string') {\n  agentOutput = agentData.text;\n}\n\nelse {\n  agentOutput = '';\n}\n\n\n// ============================================================================\n// 6. TRY TO READ STRUCTURED DATA FROM AGENT1\n// ============================================================================\n\nlet structured = null;\n\n// First try output\nif (agentData.output) {\n  structured = parseJSON(agentData.output);\n}\n\n// Then try entire JSON\nif (!structured) {\n  structured = parseJSON(agentData);\n}\n\n// Then try reply\nif (!structured && agentData.reply) {\n  structured = parseJSON(agentData.reply);\n}\n\n\n// ============================================================================\n// 7. EXTRACT AGENT1 VALUES\n// ============================================================================\n\nlet requestedProduct = '';\nlet unlistedProduct = false;\nlet locationRequested = false;\nlet customerLocation = '';\nlet branchPhone = '';\nlet branchFound = false;\nlet reply = agentOutput;\n\n\n// ============================================================================\n// 8. STRUCTURED AGENT1 RESPONSE\n// ============================================================================\n\nif (structured && typeof structured === 'object') {\n\n  requestedProduct =\n    structured.requested_product ??\n    structured.requestedProduct ??\n    '';\n\n  unlistedProduct =\n    structured.unlisted_product ??\n    structured.unlistedProduct ??\n    false;\n\n  locationRequested =\n    structured.location_requested ??\n    structured.locationRequested ??\n    false;\n\n  customerLocation =\n    structured.customer_location ??\n    structured.customerLocation ??\n    '';\n\n  branchPhone =\n    structured.branch_phone ??\n    structured.branchPhone ??\n    '';\n\n  branchFound =\n    structured.branch_found ??\n    structured.branchFound ??\n    false;\n\n  reply =\n    structured.reply ??\n    structured.output ??\n    agentOutput;\n}\n\n\n// ============================================================================\n// 9. NORMALIZE VALUES\n// ============================================================================\n\nrequestedProduct = String(requestedProduct || '').trim();\n\ncustomerLocation = String(customerLocation || '').trim();\n\nbranchPhone = normalizePhone(branchPhone);\n\nunlistedProduct =\n  unlistedProduct === true ||\n  String(unlistedProduct).toLowerCase() === 'true';\n\nlocationRequested =\n  locationRequested === true ||\n  String(locationRequested).toLowerCase() === 'true';\n\nbranchFound =\n  branchFound === true ||\n  String(branchFound).toLowerCase() === 'true';\n\n\n// ============================================================================\n// 10. GET CUSTOMER INFORMATION\n// ============================================================================\n\nconst userName =\n  input.name ||\n  input.customer_name ||\n  input.customerName ||\n  input.user_name ||\n  'Customer';\n\n\nconst userPhone =\n  normalizePhone(\n    input.phone ||\n    input.customer_phone ||\n    input.customerPhone ||\n    input.user_phone ||\n    ''\n  );\n\n\n// ============================================================================\n// 11. DETECT LOCATION FROM CURRENT MESSAGE\n// ============================================================================\n//\n// This is ONLY a fallback.\n//\n// Agent1 should normally provide customer_location.\n//\n// If Agent1 says location was requested but does not return the\n// location, use the current Input Processor message.\n//\n// IMPORTANT:\n// This does NOT automatically make every message a branch request.\n// The other conditions must also be true.\n//\n// ============================================================================\n\nconst currentMessage =\n  String(\n    input.user_input ||\n    input.message ||\n    input.text ||\n    ''\n  ).trim();\n\n\n// Only use current message as location when Agent1 already indicates\n// that the customer was asked for a location.\n\nif (\n  locationRequested &&\n  !customerLocation &&\n  currentMessage\n) {\n  customerLocation = currentMessage;\n}\n\n\n// ============================================================================\n// 12. BRANCH PHONE VALIDATION\n// ============================================================================\n//\n// Indian WhatsApp number should normally contain 12 digits:\n// 91 + 10 digits\n//\n// Do not trigger template if branch phone is missing/invalid.\n//\n// ============================================================================\n\nconst validBranchPhone =\n  /^\\d{12}$/.test(branchPhone);\n\n\n// ============================================================================\n// 13. BRANCH FOUND VALIDATION\n// ============================================================================\n\nconst validBranch =\n  branchFound === true &&\n  validBranchPhone;\n\n\n// ============================================================================\n// 14. FINAL TEMPLATE DECISION\n// ============================================================================\n//\n// ALL conditions are mandatory.\n//\n// This prevents normal GENERAL_REPLY messages from triggering\n// the branch template.\n//\n// ============================================================================\n\nconst sendBranchTemplate =\n  unlistedProduct === true &&\n  locationRequested === true &&\n  requestedProduct !== '' &&\n  customerLocation !== '' &&\n  validBranch;\n\n\n// ============================================================================\n// 15. FINAL OUTPUT\n// ============================================================================\n\nreturn [\n  {\n    json: {\n\n      // ----------------------------------------------------------\n      // CUSTOMER\n      // ----------------------------------------------------------\n\n      user_name: userName,\n\n      user_phone: userPhone,\n\n\n      // ----------------------------------------------------------\n      // ORIGINAL PRODUCT REQUEST\n      // ----------------------------------------------------------\n\n      requested_product: requestedProduct,\n\n\n      // ----------------------------------------------------------\n      // CUSTOMER LOCATION\n      // ----------------------------------------------------------\n\n      customer_location: customerLocation,\n\n\n      // ----------------------------------------------------------\n      // BRANCH\n      // ----------------------------------------------------------\n\n      branch_phone: branchPhone,\n\n      branch_found: validBranch,\n\n\n      // ----------------------------------------------------------\n      // DETECTION\n      // ----------------------------------------------------------\n\n      unlisted_product_found: unlistedProduct,\n\n      location_was_requested: locationRequested,\n\n\n      // ----------------------------------------------------------\n      // FINAL DECISION\n      // ----------------------------------------------------------\n\n      send_branch_template: sendBranchTemplate,\n\n\n      // ----------------------------------------------------------\n      // AGENT1 CUSTOMER REPLY\n      // ----------------------------------------------------------\n\n      reply: reply,\n\n\n      // ----------------------------------------------------------\n      // DEBUG INFORMATION\n      // ----------------------------------------------------------\n\n      detection_status:\n        sendBranchTemplate\n          ? 'UNLISTED_PRODUCT_LOCATION_BRANCH_FOUND'\n          : 'NORMAL_REPLY',\n\n      current_message: currentMessage\n    }\n  }\n];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        960,
+        1168
+      ],
+      "id": "b9c851c9-6392-473d-be62-36e3c3e9b80b",
+      "name": "Code in JavaScript1"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://whatsapp-api.example.com/api/meta/v19.0/YOUR_PHONE_NUMBER_ID/messages",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpBearerAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n    \"to\": \"XXXXXXXXXXXX\",\n    \"recipient_type\": \"individual\",\n    \"type\": \"template\",\n    \"template\": {\n        \"language\": {\n            \"policy\": \"deterministic\",\n            \"code\": \"en\"\n        },\n        \"name\": \"branch_notify\",\n        \"components\": [\n            {\n                \"type\": \"body\",\n                \"parameters\": [\n                    {\n                        \"type\": \"text\",\n                        \"text\": \"{{ $json.customer_location }}\"\n                    },\n                    {\n                        \"type\": \"text\",\n                        \"text\": \"{{ $json.user_phone }}\"\n                    },\n                    {\n                        \"type\": \"text\",\n                        \"text\": \"{{ $json.customer_location }}\"\n                    },\n                    {\n                        \"type\": \"text\",\n                        \"text\": \"{{ $json.requested_product }}\"\n                    }\n                ]\n            }\n        ]\n    }\n} ",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        1408,
+        1168
+      ],
+      "id": "208d5192-17f6-4552-983f-a96343bb2463",
+      "name": "HTTP Request9",
+      "credentials": {
+        "httpBearerAuth": {
+          "id": "YOUR_CREDENTIAL_ID",
+          "name": "Bearer Auth account Navya Bakers"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://whatsapp-api.example.com/api/meta/v19.0/YOUR_PHONE_NUMBER_ID/messages",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpBearerAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"messaging_product\": \"whatsapp\",\n  \"to\": \"{{ $('Webhook').item.json.body.phone }}\",\n  \"type\": \"interactive\",\n  \"interactive\": {\n    \"type\": \"product_list\",\n    \"header\": {\n      \"type\": \"text\",\n      \"text\": \"🌻 Navya Bakers Onam special products 🌻\"\n    },\n    \"body\": {\n      \"text\": \"Choose your products\"\n    },\n    \"footer\": {\n      \"text\": \"ONAM SPECIAL PRODUCTS\"\n    },\n    \"action\": {\n      \"catalog_id\": \"YOUR_CATALOG_ID\",\n      \"sections\": [\n        {\n          \"title\": \"Cookies Collection\",\n          \"product_items\": [\n            { \"product_retailer_id\": \"47\" },\n            { \"product_retailer_id\": \"48\" },\n            { \"product_retailer_id\": \"49\" },\n            { \"product_retailer_id\": \"50\" },\n            { \"product_retailer_id\": \"51\" },\n            { \"product_retailer_id\": \"52\" },\n            { \"product_retailer_id\": \"53\" },\n            { \"product_retailer_id\": \"54\" },\n            { \"product_retailer_id\": \"55\" }\n          ]\n        }\n      ]\n    }\n  }\n}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        880,
+        336
+      ],
+      "id": "dc911026-e3af-4ee9-b8b2-7b944ff77927",
+      "name": "HTTP Request10",
+      "retryOnFail": true,
+      "credentials": {
+        "httpBearerAuth": {
+          "id": "YOUR_CREDENTIAL_ID",
+          "name": "Bearer Auth account Navya Bakers"
+        }
+      },
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ reply: $json.description }) }}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        1696,
+        320
+      ],
+      "id": "26885df3-d37e-420d-ad64-e8c877adcc69",
+      "name": "Respond to Webhook17"
+    },
+    {
+      "parameters": {
+        "jsCode": "const trigger = $('AI Agent').first().json.output;\n\nconst userInput =\n  $('Input Processor').first().json.user_input || '';\n\nlet language = 'English';\n\n// Malayalam\nif (/[\\u0D00-\\u0D7F]/.test(userInput)) {\n  language = 'Malayalam';\n}\n\n// Hindi\nelse if (/[\\u0900-\\u097F]/.test(userInput)) {\n  language = 'Hindi';\n}\n\n// Tamil\nelse if (/[\\u0B80-\\u0BFF]/.test(userInput)) {\n  language = 'Tamil';\n}\n\n// Arabic\nelse if (/[\\u0600-\\u06FF]/.test(userInput)) {\n  language = 'Arabic';\n}\n\nlet description = \"\";\n\nif (trigger === \"OPEN_CAKE_CATALOG\") {\n\ndescription = `\n🎂 Navya Bakers Premium Cake Collection\n\nExplore our delicious fresh cake collection specially crafted for celebrations and special moments.\n\n✨ Fresh cream cakes\n✨ Birthday cakes\n✨ Chocolate cakes\n✨ Designer cakes\n✨ Premium pastries\n\nYou may also love:\n\n🍟 Kerala Snacks\n• Banana Chips\n• Mixture\n• Murukku\n• Achappam\n\n🍬 Traditional Sweets\n• Laddu\n• Mysorepak\n• Halwa\n• Gulab Jamun\n\nCertainly. The requested catalog is provided above.\n\nWould you like to explore any other products?\n`;\n\n} else if (trigger === \"OPEN_SWEETS_CATALOG\") {\n\ndescription = `\n🍬 Navya Bakers Traditional Sweets Collection\n\nEnjoy authentic Indian sweets prepared with premium ingredients and traditional taste.\n\n✨ Laddu\n✨ Mysorepak\n✨ Halwa\n✨ Jangiri\n✨ Gulab Jamun\n\nYou may also love:\n\n🎂 Cakes & Pastries\n• Chocolate Cakes\n• Red Velvet\n• Black Forest\n\n🍟 Kerala Snacks\n• Banana Chips\n• Mixture\n• Murukku\n\nCertainly. The requested catalog is provided above.\n\nWould you like to explore any other products?\n`;\n\n} else if (trigger === \"OPEN_SNACKS_CATALOG\") {\n\ndescription = `\n🍟 Navya Bakers Kerala Snacks Collection\n\nFreshly packed crispy snacks perfect for tea time and gifting.\n\n✨ Banana Chips\n✨ Mixture\n✨ Murukku\n✨ Madakku\n✨ Achappam\n\nYou may also love:\n\n🍬 Traditional Sweets\n• Laddu\n• Halwa\n• Mysorepak\n\n🎂 Cakes\n• Birthday Cakes\n• Pastries\n• Chocolate Cakes\n\nCertainly. The requested catalog is provided above.\n\nWould you like to explore any other products?\n`;\n\n} else if (trigger === \"OPEN_COOKIES_CATALOG\") {\n\ndescription = `\n🍪 Navya Bakers Cookies & Biscuits Collection\n\nFreshly baked crunchy cookies and premium biscuits available.\n\n✨ Butter Cookies\n✨ Choco Cookies\n✨ Tea Biscuits\n✨ Cashew Cookies\n\nYou may also love:\n\n🍬 Traditional Sweets\n• Laddu\n• Gulab Jamun\n\n🍟 Kerala Snacks\n• Banana Chips\n• Mixture\n\n🎂 Cakes & Pastries\n• Chocolate Cakes\n• Fresh Cream Cakes\n\nCertainly. The requested catalog is provided above.\n\nWould you like to explore any other products?\n`;\n\n} else {\n\ndescription = `\n❤️ Welcome to Navya Bakers\n\nAvailable Categories:\n\n🎂 Cakes\n🍬 Sweets\n🍟 Snacks\n🍪 Cookies\n\nPlease type or voice the product you would like to explore.\n`;\n}\n\nconst response = await this.helpers.httpRequest({\n  method: 'POST',\n  url: 'https://generativelanguage.googleapis.com/v1beta/models/gemini-3.1-flash-lite:generateContent?key=YOUR_GEMINI_API_KEY',\n  body: {\n    contents: [{\n      parts: [{\n        text: `\nTranslate the following content into ${language}.\n\nRules:\n- Keep emojis.\n- Keep formatting.\n- Keep product names unchanged.\n- Use natural language.\n- If Malayalam, use words like \"തീർച്ചയായും\".\n- Return only the translated text.\n\n${description}\n`\n      }]\n    }]\n  },\n  json: true\n});\n\nconst translated =\n  response?.candidates?.[0]?.content?.parts?.[0]?.text || description;\n\nreturn [{\n  json: {\n    description: translated,\n    detected_language: language\n  }\n}];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1360,
+        320
+      ],
+      "id": "81d494fa-522c-43ea-881d-826e29f449f4",
+      "name": "Product Description5"
+    },
+    {
+      "parameters": {
+        "respondWith": "text",
+        "responseBody": "={\n  \"reply\": \"Something went wrong, please try again later.\"\n}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        1344,
+        496
+      ],
+      "id": "a7e9e023-2157-4459-b11e-e30fadb2bec6",
+      "name": "Respond to Webhook18"
+    },
+    {
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "wAzfhYcUVBFwOeFg"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "phone": "={{ $('Input Processor').first().json.phone }}",
+            "category": "All"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "phone",
+              "displayName": "phone",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "category",
+              "displayName": "category",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            }
+          ]
+        },
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      },
+      "id": "b89660fc-b3ac-48ae-9b53-5e90faf37ed8",
+      "name": "Live List: All",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "position": [
+        -320,
+        -864
+      ],
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "wAzfhYcUVBFwOeFg"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "phone": "={{ $('Input Processor').first().json.phone }}",
+            "category": "Cakes"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "phone",
+              "displayName": "phone",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "category",
+              "displayName": "category",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            }
+          ]
+        },
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      },
+      "id": "b4ec26a8-2959-488f-8be3-ce6237363479",
+      "name": "Live List: Cakes",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "position": [
+        -320,
+        -384
+      ],
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "wAzfhYcUVBFwOeFg"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "phone": "={{ $('Input Processor').first().json.phone }}",
+            "category": "Snacks"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "phone",
+              "displayName": "phone",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "category",
+              "displayName": "category",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            }
+          ]
+        },
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      },
+      "id": "edc35353-9755-4b2a-b711-6bf81b5203d8",
+      "name": "Live List: Snacks",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "position": [
+        -240,
+        144
+      ],
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "wAzfhYcUVBFwOeFg"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "phone": "={{ $('Input Processor').first().json.phone }}",
+            "category": "Cookies"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "phone",
+              "displayName": "phone",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "category",
+              "displayName": "category",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            }
+          ]
+        },
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      },
+      "id": "40c1c04e-a7d6-4c0e-9391-b07ab87366d0",
+      "name": "Live List: Cookies",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "position": [
+        -208,
+        512
+      ],
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "wAzfhYcUVBFwOeFg"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "phone": "={{ $('Input Processor').first().json.phone }}",
+            "category": "Sweets"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "phone",
+              "displayName": "phone",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "category",
+              "displayName": "category",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            }
+          ]
+        },
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      },
+      "id": "443ef87e-32c2-4a94-ae4f-3d3597812a15",
+      "name": "Live List: Sweets",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "position": [
+        -224,
+        816
+      ],
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Normally refreshed in the background every 15 minutes; this is a fallback if that schedule has not run for 45 minutes\nconst sd = $getWorkflowStaticData('global');\nconst fresh = sd.liveCatalog && (Date.now() - sd.liveCatalog.at) < 45 * 60 * 1000;\nreturn [{ json: { ...$input.first().json, refresh: !fresh }, pairedItem: { item: 0 } }];"
+      },
+      "id": "fcf8e04f-1941-4c83-99c4-a02bf76922cf",
+      "name": "Catalog Fresh?",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -1504,
+        608
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "needs-refresh",
+              "leftValue": "={{ $json.refresh }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "b32be8cb-37a3-4501-bfdd-75516133d0a8",
+      "name": "Refresh Catalog?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        -1296,
+        608
+      ]
+    },
+    {
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "wAzfhYcUVBFwOeFg"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "phone": "",
+            "category": "Catalog"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "phone",
+              "displayName": "phone",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "category",
+              "displayName": "category",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            }
+          ]
+        },
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      },
+      "id": "161ce4c7-32c2-4cc0-9d01-cce5460bd75a",
+      "name": "Get Live Catalog",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "position": [
+        -1104,
+        512
+      ],
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Keep the last good list if WAAU fails; try again in about 5 minutes\nconst sd = $getWorkflowStaticData('global');\nconst out = $input.first().json || {};\nif (out.mode === 'catalog' && Array.isArray(out.items) && out.items.length) {\n  sd.liveCatalog = { at: Date.now(), items: out.items };\n} else if (sd.liveCatalog) {\n  sd.liveCatalog.at = Date.now() - 10 * 60 * 1000;\n}\nreturn [{ json: { saved: out.mode === 'catalog', count: (out.items || []).length } }];"
+      },
+      "id": "853743f3-ff18-4916-a28c-bcdc310a5da5",
+      "name": "Save Live Catalog",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -896,
+        512
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Product names and prices for the info agent, from the live WAAU catalog\nconst items = ($getWorkflowStaticData('global').liveCatalog || {}).items || [];\nlet text;\nif (!items.length) {\n  text = 'Product list is temporarily unavailable. For prices, ask the customer to check https://navyabakers.com or contact the nearest branch.';\n} else {\n  const byCat = {};\n  for (const p of items) (byCat[p.category] = byCat[p.category] || []).push(p);\n  const lines = ['OFFICIAL NAVYA BAKERS PRODUCT LIST (live from the Navya store; prices in INR):'];\n  for (const [cat, list] of Object.entries(byCat)) {\n    lines.push('', cat.toUpperCase() + ':');\n    for (const p of list) {\n      const price = p.sale_price ? p.sale_price + ' INR (offer; regular ' + p.price + ' INR)' : p.price + ' INR';\n      lines.push('- ' + p.name + ': ' + price + (p.in_stock ? '' : ' (currently out of stock)'));\n    }\n  }\n  lines.push('', 'Only these products and prices are official. Anything not listed is an UNLISTED PRODUCT.');\n  text = lines.join('\\n');\n}\n// Keep the link to the incoming message so later nodes can use .item\nreturn [{ json: { ...$input.first().json, text }, pairedItem: { item: 0 } }];"
+      },
+      "id": "de3fc68a-f661-474c-a430-853794da135d",
+      "name": "Live Product List",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -496,
+        1168
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Finds the product(s) a price question is about in the live WAAU list, and builds the price reply + product card\nconst items = ($getWorkflowStaticData('global').liveCatalog || {}).items || [];\nconst input = $('Input Processor').first().json;\nconst question = input.user_input || '';\nconst phone = input.phone;\nconst stop = new Set(['price', 'prices', 'of', 'the', 'what', 'whats', 'is', 'how', 'much', 'rate', 'cost', 'a', 'an', 'for', 'available', 'availability', 'stock', 'in', 'do', 'you', 'have', 'please', 'pls', 'plz', 'me', 'tell', 'details', 'and', 'g', 'kg', 'box', 'nos', 'no', 'map', 'n', 'i', 'want', 'it', 'there', 'any', 'can', 'get', 'your', 'today', 'now']);\nconst generic = new Set(['cake', 'cakes', 'cookie', 'cookies', 'chips', 'pickle', 'pickles', 'hamper', 'hampers', 'mixture', 'sweet', 'sweets', 'snack', 'snacks', 'plain', 'masala', 'round', 'stick', 'red', 'green', 'white', 'black']);\nconst words = s => String(s).toLowerCase().replace(/[^a-z0-9 ]/g, ' ').split(/\\s+/)\n  .filter(w => w && !stop.has(w) && !/^\\d+(g|kg|gm|nos?)?$/.test(w));\nconst qlist = words(question);\n// Also try two typed words joined (\"soan papdi\" -> \"soanpapdi\")\nconst qw = new Set([...qlist, ...qlist.slice(1).map((w, i) => qlist[i] + w)].flatMap(w => [w, w.replace(/s$/, '')]));\n// Edit distance with adjacent swaps counted as one change (\"katil\" -> \"katli\")\nconst dist = (a, b) => {\n  const d = Array.from({ length: a.length + 1 }, (_, i) => [i, ...Array(b.length).fill(0)]);\n  for (let j = 1; j <= b.length; j++) d[0][j] = j;\n  for (let i = 1; i <= a.length; i++) {\n    for (let j = 1; j <= b.length; j++) {\n      d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1));\n      if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) d[i][j] = Math.min(d[i][j], d[i - 2][j - 2] + 1);\n    }\n  }\n  return d[a.length][b.length];\n};\n// Short words must match exactly; longer words may be off by one letter, 7+ letters by two\nconst close = (w, q) => w === q || (w.length >= 4 && q.length >= 4 && dist(w, q) <= (w.length >= 7 ? 2 : 1));\nconst inQuestion = w => qw.has(w) || qw.has(w.replace(/s$/, '')) || [...qw].some(q => close(w, q));\n// How many products use each word: a word only one or two products have (e.g. \"mysore\") identifies them on its own\nconst usage = {};\nfor (const p of items) for (const w of new Set(words(p.name))) usage[w] = (usage[w] || 0) + 1;\nlet best = 0;\nconst scored = [];\nfor (const p of items) {\n  const pw = [...new Set(words(p.name))];\n  const hits = pw.filter(inQuestion);\n  const specificHits = hits.filter(w => !generic.has(w));\n  const specific = specificHits.length;\n  // At least half of the product's distinctive words must be in the question, or one rare long word\n  const distinctive = pw.filter(w => !generic.has(w)).length;\n  const rare = specificHits.some(w => w.length >= 5 && usage[w] <= 2);\n  if (specific > 0 && (specific * 2 >= distinctive || rare)) {\n    const score = hits.length + specific;\n    scored.push({ p, score });\n    best = Math.max(best, score);\n  }\n}\nconst matches = scored.filter(s => s.score === best).map(s => s.p);\n// No confident match (unlisted product, vague question, other language): let the info agent answer\nif (!matches.length || matches.length > 10) {\n  return [{ json: { ...$input.first().json, matched: false }, pairedItem: { item: 0 } }];\n}\nconst nice = s => s.toLowerCase().replace(/\\b[a-z]/g, c => c.toUpperCase()).replace(/\\s+/g, ' ').trim();\nconst lines = matches.map(p => {\n  const price = p.sale_price ? '₹' + p.sale_price + ' (offer, regular ₹' + p.price + ')' : '₹' + p.price;\n  return '• *' + nice(p.name) + '* – ' + price + (p.in_stock ? '  ✅ In stock' : '  ❌ Currently out of stock');\n});\nconst inStock = matches.filter(p => p.in_stock);\nconst reply = '🛍️ *Price details*\\n\\n' + lines.join('\\n') +\n  (inStock.length ? '\\n\\nTap the product below to view and order 👇' : '\\n\\nThis item is currently out of stock. Please check back soon or ask us for similar products.');\nlet payload = null;\nif (inStock.length === 1) {\n  payload = {\n    messaging_product: 'whatsapp', to: phone, type: 'interactive',\n    interactive: {\n      type: 'product',\n      body: { text: nice(inStock[0].name) },\n      footer: { text: 'Navya Bakers' },\n      action: { catalog_id: 'YOUR_CATALOG_ID', product_retailer_id: String(inStock[0].sku) }\n    }\n  };\n} else if (inStock.length > 1) {\n  payload = {\n    messaging_product: 'whatsapp', to: phone, type: 'interactive',\n    interactive: {\n      type: 'product_list',\n      header: { type: 'text', text: 'Navya Bakers' },\n      body: { text: 'Choose your size or variety' },\n      footer: { text: 'Freshly baked daily' },\n      action: { catalog_id: 'YOUR_CATALOG_ID', sections: [{ title: 'Matching products', product_items: inStock.map(p => ({ product_retailer_id: String(p.sku) })) }] }\n    }\n  };\n}\nreturn [{ json: { ...$input.first().json, matched: true, skus: matches.map(p => p.sku), reply, payload }, pairedItem: { item: 0 } }];"
+      },
+      "id": "a5993a79-376b-46a9-a9bc-236d8cb8e481",
+      "name": "Match Product",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -496,
+        1456
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "matched",
+              "leftValue": "={{ $json.matched }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "fa9ce801-38a4-4e06-999b-58ea6cdbc577",
+      "name": "Product Matched?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        -304,
+        1456
+      ]
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ reply: $json.reply }) }}",
+        "options": {}
+      },
+      "id": "dd31f363-fde4-465d-93be-20b8b63c4221",
+      "name": "Respond with Price",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        -80,
+        1408
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "has-card",
+              "leftValue": "={{ !!$json.payload }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "4729f48c-c8fb-4164-a2a2-b7e724578823",
+      "name": "Has Product Card?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        144,
+        1408
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://whatsapp-api.example.com/api/meta/v19.0/YOUR_PHONE_NUMBER_ID/messages",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpBearerAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.payload) }}",
+        "options": {
+          "timeout": 15000
+        }
+      },
+      "id": "948204e4-aabb-493b-8b78-d187730ca502",
+      "name": "Send Product Card",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        368,
+        1392
+      ],
+      "credentials": {
+        "httpBearerAuth": {
+          "id": "YOUR_CREDENTIAL_ID",
+          "name": "Bearer Auth account Navya Bakers"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "wAzfhYcUVBFwOeFg"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "phone": "={{ $('Input Processor').first().json.phone }}",
+            "category": "={{ (String($('AI Agent').first().json.output).match(/OPEN_CATEGORY\\s*:\\s*([^\\n]+)/) || [])[1]?.trim() || '' }}"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "phone",
+              "displayName": "phone",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "category",
+              "displayName": "category",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            }
+          ]
+        },
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      },
+      "id": "7696f409-c84f-45e7-8b32-5ce07f35ba5b",
+      "name": "Live List: Other Category",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "position": [
+        -240,
+        -1296
+      ],
+      "onError": "continueErrorOutput"
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ reply: (($json.messages || [])[0] || {}).products > 0 ? 'Here are our ' + String($json.category).toLowerCase() + ' 👆 Tap a product to view and order.\\n\\nWould you like to explore any other products?' : 'Would you like to explore any other products?' }) }}",
+        "options": {}
+      },
+      "id": "8a0f0f03-9ff5-4bde-8b2e-8ddb8daebdb0",
+      "name": "Category Reply",
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        48,
+        -1296
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Live categories and product names for the routing AI, from the WAAU store (kept fresh by the 15-minute schedule)\nconst items = ($getWorkflowStaticData('global').liveCatalog || {}).items || [];\nconst clean = n => String(n).replace(/\\(\\s*(MAP|N)\\s*\\)/gi, '').replace(/\\s+/g, ' ').trim();\nlet catalogText;\nif (!items.length) {\n  catalogText = 'Categories: Cakes, Sweets, Snacks, Cookies, Pickles, Hampers (product list temporarily unavailable).';\n} else {\n  const byCat = {};\n  for (const p of items) (byCat[p.category] = byCat[p.category] || []).push(p);\n  const lines = [];\n  for (const [cat, list] of Object.entries(byCat)) {\n    lines.push(cat === 'Other' ? 'Other products (no category):' : 'Category \"' + cat + '\":');\n    for (const p of list) lines.push('• ' + clean(p.name));\n    lines.push('');\n  }\n  catalogText = lines.join('\\n').trim();\n}\nreturn [{ json: { ...$input.first().json, catalogText }, pairedItem: { item: 0 } }];"
+      },
+      "id": "1592441c-33aa-4535-9576-e4abbf73b2e6",
+      "name": "Router Catalog Text",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -1808,
+        48
+      ]
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "minutes",
+              "minutesInterval": 15
+            }
+          ]
+        }
+      },
+      "id": "e3ae1845-bb6d-47f6-9004-f827d6cf9832",
+      "name": "Every 15 Minutes",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        -1504,
+        -304
+      ]
+    },
+    {
+      "parameters": {
+        "workflowId": {
+          "__rl": true,
+          "mode": "id",
+          "value": "wAzfhYcUVBFwOeFg"
+        },
+        "workflowInputs": {
+          "mappingMode": "defineBelow",
+          "value": {
+            "phone": "",
+            "category": "Catalog"
+          },
+          "matchingColumns": [],
+          "schema": [
+            {
+              "id": "phone",
+              "displayName": "phone",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            },
+            {
+              "id": "category",
+              "displayName": "category",
+              "required": false,
+              "defaultMatch": false,
+              "display": true,
+              "canBeUsedToMatch": true,
+              "type": "string"
+            }
+          ]
+        },
+        "options": {
+          "waitForSubWorkflow": true
+        }
+      },
+      "id": "b24ce026-c5a9-449a-bc92-4f28bfc0a1dd",
+      "name": "Get Live Catalog (scheduled)",
+      "type": "n8n-nodes-base.executeWorkflow",
+      "typeVersion": 1.2,
+      "position": [
+        -1296,
+        -304
+      ],
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Background refresh: keep the last good list if WAAU fails\nconst sd = $getWorkflowStaticData('global');\nconst out = $input.first().json || {};\nif (out.mode === 'catalog' && Array.isArray(out.items) && out.items.length) {\n  sd.liveCatalog = { at: Date.now(), items: out.items };\n}\nreturn [{ json: { saved: out.mode === 'catalog', count: (out.items || []).length, categories: out.categories || [] } }];"
+      },
+      "id": "3f535f6a-b72a-4148-aa41-50b6b29a8470",
+      "name": "Save Live Catalog (scheduled)",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -1104,
+        -304
+      ]
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Webhook": {
+      "main": [
+        [
+          {
+            "node": "Deduplication",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Deduplication": {
+      "main": [
+        [
+          {
+            "node": "Input Processor",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Directory": {
+      "main": [
+        [
+          {
+            "node": "Dynamic Product Master",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Gemini Flash": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "AI Agent",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Window Buffer Memory": {
+      "ai_memory": [
+        [
+          {
+            "node": "AI Agent",
+            "type": "ai_memory",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Dynamic Product Master": {
+      "main": [
+        [
+          {
+            "node": "Switch",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Switch": {
+      "main": [
+        [
+          {
+            "node": "Live List: All",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Live List: Cakes",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {            "node": "Live List: Snacks",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Live List: Cookies",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Live List: Sweets",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "HTTP Request10",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Match Product",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Live Product List",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Live List: Other Category",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AI Agent1": {
+      "main": [
+        [
+          {
+            "node": "Respond to Webhook",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Google Gemini Chat Model": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "AI Agent1",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Window Buffer Memory1": {
+      "ai_memory": [
+        [
+          {
+            "node": "AI Agent1",
+            "type": "ai_memory",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Product Description": {
+      "main": [
+        [
+          {
+            "node": "Respond to Webhook1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Product Description1": {
+      "main": [
+        [
+          {
+            "node": "Respond to Webhook2",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Product Description3": {
+      "main": [
+        [
+          {
+            "node": "Respond to Webhook4",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Product Description2": {
+      "main": [
+        [
+          {
+            "node": "Respond to Webhook3",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Window Buffer Memory2": {
+      "ai_memory": [
+        [
+          {
+            "node": "AI Agent2",
+            "type": "ai_memory",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Google Gemini Chat Model1": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "AI Agent2",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AI Agent2": {
+      "main": [
+        [
+          {
+            "node": "If",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "If": {
+      "main": [
+        [
+          {
+            "node": "Respond to Webhook5",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond to Webhook6",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Respond to Webhook5": {
+      "main": [
+        [
+          {
+            "node": "Request generate Image",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code in JavaScript": {
+      "main": [
+        [
+          {
+            "node": "HTTP Request5",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond to Webhook7",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Image reference Tool": {
+      "ai_tool": [
+        [
+          {
+            "node": "AI Agent2",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Request generate image": {
+      "ai_tool": [
+        [
+          {
+            "node": "AI Agent2",
+            "type": "ai_tool",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HTTP Request4": {
+      "main": [
+        [
+          {
+            "node": "Code in JavaScript",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond to Webhook14",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HTTP Request5": {
+      "main": [
+        [
+          {
+            "node": "HTTP Request6",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond to Webhook15",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Request generate Image": {
+      "main": [
+        [
+          {
+            "node": "HTTP Request4",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Product Description4": {
+      "main": [
+        [
+          {
+            "node": "Respond to Webhook8",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Respond to Webhook2": {
+      "main": [
+        []
+      ]
+    },
+    "HTTP Request6": {
+      "main": [
+        [],
+        [
+          {
+            "node": "Respond to Webhook16",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Respond to Webhook": {
+      "main": [
+        []
+      ]
+    },
+    "Code in JavaScript1": {
+      "main": [
+        [
+          {
+            "node": "HTTP Request9",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HTTP Request10": {
+      "main": [
+        [
+          {
+            "node": "Product Description5",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond to Webhook18",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Product Description5": {
+      "main": [
+        [
+          {
+            "node": "Respond to Webhook17",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Live List: All": {
+      "main": [
+        [
+          {
+            "node": "Product Description4",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond to Webhook9",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Live List: Cakes": {
+      "main": [
+        [
+          {
+            "node": "Product Description",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond to Webhook10",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Live List: Snacks": {
+      "main": [
+        [
+          {
+            "node": "Product Description1",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond to Webhook12",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Live List: Cookies": {
+      "main": [
+        [
+          {
+            "node": "Product Description2",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond to Webhook13",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Live List: Sweets": {
+      "main": [
+        [
+          {
+            "node": "Product Description3",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond to Webhook11",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "AI Agent": {
+      "main": [
+        [
+          {
+            "node": "Catalog Fresh?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Catalog Fresh?": {
+      "main": [
+        [
+          {
+            "node": "Refresh Catalog?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Refresh Catalog?": {
+      "main": [
+        [
+          {
+            "node": "Get Live Catalog",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Build Directory",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Live Catalog": {
+      "main": [
+        [
+          {
+            "node": "Save Live Catalog",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Save Live Catalog": {
+      "main": [
+        [
+          {
+            "node": "Build Directory",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Live Product List": {
+      "main": [
+        [
+          {
+            "node": "AI Agent1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Match Product": {
+      "main": [
+        [
+          {
+            "node": "Product Matched?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Product Matched?": {
+      "main": [
+        [
+          {
+            "node": "Respond with Price",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Live Product List",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Respond with Price": {
+      "main": [
+        [
+          {
+            "node": "Has Product Card?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Has Product Card?": {
+      "main": [
+        [
+          {
+            "node": "Send Product Card",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Live List: Other Category": {
+      "main": [
+        [
+          {
+            "node": "Category Reply",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Respond to Webhook10",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Input Processor": {
+      "main": [
+        [
+          {
+            "node": "Router Catalog Text",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Router Catalog Text": {
+      "main": [
+        [
+          {
+            "node": "AI Agent",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Every 15 Minutes": {
+      "main": [
+        [
+          {
+            "node": "Get Live Catalog (scheduled)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Live Catalog (scheduled)": {
+      "main": [
+        [
+          {
+            "node": "Save Live Catalog (scheduled)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "availableInMCP": true
+  },
+  "versionId": "e36d01b5-5153-54ca-b560-cbce2302a594",
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "aiBuilderAssisted": true,
+    "builderVariant": "mcp",
+    "instanceId": "YOUR_INSTANCE_ID"
+  },
+  "nodeGroups": [],
+  "id": "YOUR_WORKFLOW_ID",
+  "tags": []
+}
