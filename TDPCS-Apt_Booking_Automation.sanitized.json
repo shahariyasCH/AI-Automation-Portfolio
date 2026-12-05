@@ -1,0 +1,1585 @@
+{
+  "name": "TDPCS-Apt Booking + Automation",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "tdpcs-whatsapp-entry",
+        "responseMode": "lastNode",
+        "options": {}
+      },
+      "id": "a1bc79cd-5078-41a6-b943-e7f788cc4968",
+      "name": "WhatsApp Entry (WAAU)",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [
+        224,
+        144
+      ],
+      "webhookId": "f65b8282-fa0d-5677-9d3c-b9b4788e3591"
+    },
+    {
+      "parameters": {
+        "jsCode": "\nconst body = $input.first().json.body || $input.first().json;\nconst from = body.whatsapp_number || body.phone || body.mobile || body.from || body.wa_id || body.sender || body.contact || '';\nconst name = body.name || body.customer_name || body.user_name || '';\nconst text = (body.text || body.message || body.body || '').toString().toLowerCase().trim();\nconst msgId = body.id || body.message_id || body.wamid || '';\nreturn [{ json: { from: String(from).replace(/\\D/g,''), name, text, msgId, raw: body } }];\n"
+      },
+      "id": "06b9a25e-fbdd-447f-9943-b873ab06e63e",
+      "name": "Parse WA Message",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        480,
+        144
+      ]
+    },
+    {
+      "parameters": {
+        "tableId": "booking_links",
+        "fieldsUi": {
+          "fieldValues": [
+            {
+              "fieldId": "mobile",
+              "fieldValue": "={{ $('Parse WA Message').item.json.from }}"
+            },
+            {
+              "fieldId": "purpose",
+              "fieldValue": "={{ /manage|cancel|change|reschedule|my\\s*booking/.test($('Parse WA Message').item.json.text) ? 'manage' : 'book' }}"
+            },
+            {
+              "fieldId": "expires_at",
+              "fieldValue": "={{ new Date(Date.now() + (/manage|cancel|change|reschedule|my\\s*booking/.test($('Parse WA Message').item.json.text) ? 24 : 2) * 3600000).toISOString() }}"
+            }
+          ]
+        }
+      },
+      "id": "54db7225-d2da-4484-aac1-b92fd092a626",
+      "name": "Create booking_links row",
+      "type": "n8n-nodes-base.supabase",
+      "typeVersion": 1,
+      "position": [
+        720,
+        144
+      ],
+      "credentials": {
+        "supabaseApi": {
+          "id": "YOUR_CREDENTIAL_ID",
+          "name": "Supabase account TDPCS Booking"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "1",
+              "name": "to",
+              "value": "={{ $('Parse WA Message').item.json.from }}",
+              "type": "string"
+            },
+            {
+              "id": "2",
+              "name": "link",
+              "value": "={{ 'https://your-supabase-host.example.com/b/' + $json.id }}",
+              "type": "string"
+            },
+            {
+              "id": "3",
+              "name": "customerText",
+              "value": "={{ 'Tap the link below to book your slot (valid 2 hours):\\nhttps://your-supabase-host.example.com/b/' + $json.id }}",
+              "type": "string"
+            },
+            {
+              "id": "4",
+              "name": "message",
+              "value": "={{ 'Welcome to Thrissur District Police Co-operative Society.\\n\\nTap the link below to book your appointment slot (valid 2 hours):\\nhttps://your-supabase-host.example.com/b/' + $json.id }}",
+              "type": "string"
+            }
+          ]
+        },
+        "includeOtherFields": true,
+        "options": {}
+      },
+      "id": "c4813571-1c7a-451b-acd5-79f1f9c819ec",
+      "name": "Build Link Message",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        976,
+        144
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://whatsapp-api.example.com/api/meta/v19.0/YOUR_PHONE_NUMBER_ID/messages",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpBearerAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ {\n  \"messaging_product\": \"whatsapp\",\n  \"recipient_type\": \"individual\",\n  \"to\": $json.to,\n  \"type\": \"interactive\",\n  \"interactive\": {\n    \"type\": \"cta_url\",\n    \"body\": {\n      \"text\": $json.purpose === 'manage' ? 'Tap the button below to view, cancel or change your bookings (link valid 24 hours).' : 'Tap the button below to book your appointment slot (link valid 2 hours).'\n    },\n    \"action\": {\n      \"name\": \"cta_url\",\n      \"parameters\": {\n        \"display_text\": $json.purpose === 'manage' ? 'My Bookings' : 'Book Appointment',\n        \"url\": $json.link\n      }\n    }\n  }\n} }}",
+        "options": {
+          "timeout": 15000
+        }
+      },
+      "id": "017f6d8a-db8e-4c7b-8c85-5ba06f4ec22a",
+      "name": "Send WA Link (WAAU/HTTP)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        1360,
+        288
+      ],
+      "credentials": {
+        "httpBearerAuth": {
+          "id": "YOUR_CREDENTIAL_ID",
+          "name": "Bearer Auth account Thrissur District Police Coop"
+        }
+      },
+      "continueOnFail": true
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "tdpcs-booking-events",
+        "options": {}
+      },
+      "id": "be27e220-31f5-462e-a719-4ce11e72fa2c",
+      "name": "Booking Events (Supabase)",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [
+        208,
+        608
+      ],
+      "webhookId": "e0ab3007-3883-5f5e-8e93-e1cb04337f42"
+    },
+    {
+      "parameters": {
+        "jsCode": "const body = $input.first().json.body || $input.first().json;\nconst event = body.event || 'unknown';\nconst booking = body.booking || {};\nconst previous = body.previous || null;\nconst clientNumber = body.client_number || body.clientNumber || '';\nreturn [{ json: { event, booking, previous, clientNumber } }];"
+      },
+      "id": "bd14cc78-5b3d-460f-be39-684a7c7b29f3",
+      "name": "Parse Booking Event",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        480,
+        608
+      ]
+    },
+    {
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 1
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.event }}",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    },
+                    "rightValue": "booked"
+                  }
+                ],
+                "combinator": "and"
+              }
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 1
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.event }}",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    },
+                    "rightValue": "rescheduled"
+                  }
+                ],
+                "combinator": "and"
+              }
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 1
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.event }}",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    },
+                    "rightValue": "cancelled"
+                  }
+                ],
+                "combinator": "and"
+              }
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 1
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.event }}",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    },
+                    "rightValue": "time_changed"
+                  }
+                ],
+                "combinator": "and"
+              }
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 1
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.event }}",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    },
+                    "rightValue": "no_show"
+                  }
+                ],
+                "combinator": "and"
+              }
+            }
+          ]
+        },
+        "options": {
+          "fallbackOutput": "extra",
+          "renameFallbackOutput": "Unknown"
+        }
+      },
+      "id": "f07b59ea-9099-43e0-8406-80879117f3be",
+      "name": "Route by Event",
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        704,
+        608
+      ]
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "c",
+              "name": "customerMsg",
+              "type": "string",
+              "value": "={{ '✅ Booking confirmed\\nName: ' + $json.booking.customer_name + '\\nToken: ' + $json.booking.token_no + '\\nDate: ' + $json.booking.day + '\\nSlot: ' + String($json.booking.slot_start).slice(11,16) + ' – ' + String($json.booking.slot_end).slice(11,16) + '\\nReport by: ' + String($json.booking.report_time).slice(11,16) + ' (please arrive 10 minutes early)\\nCounter: ' + $json.booking.counter + '\\n\\n⚠️ Note: For loans requiring sureties’ signatures, the sureties must sign the documents before the allotted token time.' + (($json.booking.product_ids || []).map(Number).includes(2) ? '\\n\\n📄 Note: Bring pay slip for Emergency Loan.' : '') + '\\n\\nArriving after your slot time cancels the booking; you may then take a manual token at another counter.' }}"
+            },
+            {
+              "id": "b",
+              "name": "branchMsg",
+              "type": "string",
+              "value": "={{ '🆕 New booking\\nName: ' + $json.booking.customer_name + ' (' + $json.booking.mobile + ')\\nToken: ' + $json.booking.token_no + ' | Counter ' + $json.booking.counter + '\\nDate: ' + $json.booking.day + '\\nSlot: ' + String($json.booking.slot_start).slice(11,16) + ' – ' + String($json.booking.slot_end).slice(11,16) + (($json.booking.product_ids || []).map(Number).includes(2) ? '\\nNote: Emergency Loan (Pay slip required)' : '') }}"
+            },
+            {
+              "id": "t",
+              "name": "toCustomer",
+              "type": "string",
+              "value": "={{ $json.booking.mobile }}"
+            },
+            {
+              "id": "n",
+              "name": "toBranch",
+              "type": "string",
+              "value": "={{ $json.clientNumber }}"
+            }
+          ]
+        },
+        "includeOtherFields": true,
+        "options": {}
+      },
+      "id": "8ae19b39-cd54-4fb9-9554-71642f79dd4b",
+      "name": "Msgs: booked",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        960,
+        384
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://whatsapp-api.example.com/api/meta/v19.0/YOUR_PHONE_NUMBER_ID/messages",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpBearerAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ to: $json.toCustomer, type: \"text\", text: { body: $json.customerMsg } }) }}",
+        "options": {
+          "timeout": 15000
+        }
+      },
+      "id": "46c06790-ea06-4c0d-a41f-4a1dc9410276",
+      "name": "Send Customer WA",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        1808,
+        816
+      ],
+      "credentials": {
+        "httpBearerAuth": {
+          "id": "YOUR_CREDENTIAL_ID",
+          "name": "Bearer Auth account Thrissur District Police Coop"
+        }
+      },
+      "continueOnFail": true
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://whatsapp-api.example.com/api/meta/v19.0/YOUR_PHONE_NUMBER_ID/messages",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpBearerAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ to: $json.toBranch, type: \"text\", text: { body: $json.branchMsg } }) }}",
+        "options": {
+          "timeout": 15000
+        }
+      },
+      "id": "4f104f3f-f40e-4b3d-8ebb-309028b45806",
+      "name": "Send Branch WA",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        1792,
+        592
+      ],
+      "credentials": {
+        "httpBearerAuth": {
+          "id": "YOUR_CREDENTIAL_ID",
+          "name": "Bearer Auth account Thrissur District Police Coop"
+        }
+      },
+      "continueOnFail": true
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "c",
+              "name": "customerMsg",
+              "type": "string",
+              "value": "={{ '🔄 Booking updated\\nNew token: ' + $json.booking.token_no + '\\nDate: ' + $json.booking.day + '\\nSlot: ' + String($json.booking.slot_start).slice(11,16) + ' – ' + String($json.booking.slot_end).slice(11,16) + '\\nReport by: ' + String($json.booking.report_time).slice(11,16) + '\\nCounter: ' + $json.booking.counter + ($json.previous ? '\\n\\nPrevious booking: ' + $json.previous.token_no + ', ' + String($json.previous.slot_start).replace('T', ' ').slice(0, 16) : '') + '\\n\\n⚠️ Note: For loans requiring sureties’ signatures, the sureties must sign the documents before the allotted token time.' + (($json.booking.product_ids || []).map(Number).includes(2) ? '\\n\\n📄 Note: Bring pay slip for Emergency Loan.' : '') }}"
+            },
+            {
+              "id": "b",
+              "name": "branchMsg",
+              "type": "string",
+              "value": "={{ '🔄 Booking changed\\nName: ' + $json.booking.customer_name + ' (' + $json.booking.mobile + ')\\nNow: ' + $json.booking.token_no + ', ' + $json.booking.day + ' ' + String($json.booking.slot_start).slice(11,16) + ', Counter ' + $json.booking.counter + ($json.previous ? '\\nWas: ' + $json.previous.token_no + ', ' + String($json.previous.slot_start).replace('T', ' ').slice(0, 16) + ', Counter ' + $json.previous.counter : '') + (($json.booking.product_ids || []).map(Number).includes(2) ? '\\nNote: Emergency Loan (Pay slip required)' : '') }}"
+            },
+            {
+              "id": "t",
+              "name": "toCustomer",
+              "type": "string",
+              "value": "={{ $json.booking.mobile }}"
+            },
+            {
+              "id": "n",
+              "name": "toBranch",
+              "type": "string",
+              "value": "={{ $json.clientNumber }}"
+            }
+          ]
+        },
+        "includeOtherFields": true,
+        "options": {}
+      },
+      "id": "70723adc-09b8-4330-986d-24a99f78fce9",
+      "name": "Msgs: rescheduled",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        960,
+        528
+      ]
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "c",
+              "name": "customerMsg",
+              "type": "string",
+              "value": "={{ '❌ Booking cancelled\\nToken: ' + $json.booking.token_no + '\\nDate: ' + $json.booking.day + '\\nSlot: ' + String($json.booking.slot_start).slice(11,16) + ' – ' + String($json.booking.slot_end).slice(11,16) + ($json.booking.cancel_reason === 'day_blocked' ? '\\nReason: the branch is closed on this date.' : '') + '\\n\\nMessage Book to this number to book a new slot.' }}"
+            },
+            {
+              "id": "b",
+              "name": "branchMsg",
+              "type": "string",
+              "value": "={{ '❌ Cancelled\\nName: ' + $json.booking.customer_name + ' (' + $json.booking.mobile + ')\\nToken: ' + $json.booking.token_no + '\\nSlot: ' + $json.booking.day + ' ' + String($json.booking.slot_start).slice(11,16) + ' – ' + String($json.booking.slot_end).slice(11,16) + '\\nReason: ' + ($json.booking.cancel_reason || '-') }}"
+            },
+            {
+              "id": "t",
+              "name": "toCustomer",
+              "type": "string",
+              "value": "={{ $json.booking.mobile }}"
+            },
+            {
+              "id": "n",
+              "name": "toBranch",
+              "type": "string",
+              "value": "={{ $json.clientNumber }}"
+            }
+          ]
+        },
+        "includeOtherFields": true,
+        "options": {}
+      },
+      "id": "a7748a8e-ac55-46d2-9607-9b0b15bdaa87",
+      "name": "Msgs: cancelled",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        960,
+        688
+      ]
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "c",
+              "name": "customerMsg",
+              "type": "string",
+              "value": "={{ '⏰ Your time has been updated\\nToken: ' + $json.booking.token_no + '\\nNew slot: ' + String($json.booking.slot_start).slice(11,16) + ' – ' + String($json.booking.slot_end).slice(11,16) + '\\nReport by: ' + String($json.booking.report_time).slice(11,16) + '\\nCounter: ' + $json.booking.counter + ($json.previous ? '\\nPrevious time: ' + String($json.previous.slot_start).slice(11,16) : '') }}"
+            },
+            {
+              "id": "b",
+              "name": "branchMsg",
+              "type": "string",
+              "value": "={{ '⏰ Time change\\nToken: ' + $json.booking.token_no + ' (' + $json.booking.customer_name + ')\\nNew: ' + String($json.booking.slot_start).slice(11,16) + ' – ' + String($json.booking.slot_end).slice(11,16) + ($json.previous ? '\\nWas: ' + String($json.previous.slot_start).slice(11,16) : '') + ' | Counter ' + $json.booking.counter }}"
+            },
+            {
+              "id": "t",
+              "name": "toCustomer",
+              "type": "string",
+              "value": "={{ $json.booking.mobile }}"
+            },
+            {
+              "id": "n",
+              "name": "toBranch",
+              "type": "string",
+              "value": "={{ $json.clientNumber }}"
+            }
+          ]
+        },
+        "includeOtherFields": true,
+        "options": {}
+      },
+      "id": "a4ab35b2-763c-487d-83b3-018072631db4",
+      "name": "Msgs: time_changed",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        960,
+        848
+      ]
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "c",
+              "name": "customerMsg",
+              "type": "string",
+              "value": "={{ '⚠️ Marked as no-show\\nToken: ' + $json.booking.token_no + '\\nSlot: ' + String($json.booking.slot_start).slice(11,16) + '\\n\\nPlease take a manual token at the counter if you still need service.' }}"
+            },
+            {
+              "id": "b",
+              "name": "branchMsg",
+              "type": "string",
+              "value": "={{ '⚠️ No-show\\nName: ' + $json.booking.customer_name + ' (' + $json.booking.mobile + ')\\nToken: ' + $json.booking.token_no + '\\nSlot: ' + String($json.booking.slot_start).slice(11,16) }}"
+            },
+            {
+              "id": "t",
+              "name": "toCustomer",
+              "type": "string",
+              "value": "={{ $json.booking.mobile }}"
+            },
+            {
+              "id": "n",
+              "name": "toBranch",
+              "type": "string",
+              "value": "={{ $json.clientNumber }}"
+            }
+          ]
+        },
+        "includeOtherFields": true,
+        "options": {}
+      },
+      "id": "aacfe8fa-955b-4594-9527-83188b64f441",
+      "name": "Msgs: no_show",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        960,
+        1024
+      ]
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "0 2 * * *"
+            }
+          ]
+        }
+      },
+      "id": "7747ea22-b426-466c-9eda-b8417c534a1a",
+      "name": "Cleanup Schedule (Daily 02:00 IST)",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.3,
+      "position": [
+        192,
+        1040
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "delete",
+        "tableId": "booking_links",
+        "filterType": "string",
+        "filterString": "={{ 'expires_at=lt.' + new Date().toISOString() }}"
+      },
+      "id": "67adaf2d-0f42-4939-9f9a-16ccd25fe458",
+      "name": "Delete expired booking_links",
+      "type": "n8n-nodes-base.supabase",
+      "typeVersion": 1,
+      "position": [
+        480,
+        1040
+      ],
+      "credentials": {
+        "supabaseApi": {
+          "id": "YOUR_CREDENTIAL_ID",
+          "name": "Supabase account TDPCS Booking"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "hours"
+            }
+          ]
+        }
+      },
+      "id": "6a736794-c556-40fb-ad8b-66a64d5cd931",
+      "name": "Reminders Schedule (Hourly, runs at 6 PM IST)",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.3,
+      "position": [
+        208,
+        1312
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "getAll",
+        "tableId": "bookings",
+        "returnAll": true,
+        "filterType": "string",
+        "filterString": "={{ 'status=eq.booked&reminder_sent=eq.false&day=eq.' + new Date(Date.now() + 19800000 + 86400000).toISOString().slice(0, 10) }}"
+      },
+      "id": "242a21e4-4fe1-44f0-b32c-e0f04127b6b8",
+      "name": "Fetch upcoming booked",
+      "type": "n8n-nodes-base.supabase",
+      "typeVersion": 1,
+      "position": [
+        480,
+        1312
+      ],
+      "credentials": {
+        "supabaseApi": {
+          "id": "YOUR_CREDENTIAL_ID",
+          "name": "Supabase account TDPCS Booking"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "1",
+              "name": "to",
+              "type": "string",
+              "value": "={{ $json.mobile }}"
+            },
+            {
+              "id": "2",
+              "name": "nameParam",
+              "type": "string",
+              "value": "={{ $json.customer_name || 'Customer' }}"
+            },
+            {
+              "id": "3",
+              "name": "tokenParam",
+              "type": "string",
+              "value": "={{ $json.token_no }}"
+            },
+            {
+              "id": "4",
+              "name": "dateParam",
+              "type": "string",
+              "value": "={{ $json.day }}"
+            },
+            {
+              "id": "5",
+              "name": "slotParam",
+              "type": "string",
+              "value": "={{ String($json.slot_start).slice(11,16) + ' - ' + String($json.slot_end).slice(11,16) }}"
+            },
+            {
+              "id": "6",
+              "name": "reportParam",
+              "type": "string",
+              "value": "={{ String($json.report_time).slice(11,16) }}"
+            }
+          ]
+        },
+        "includeOtherFields": true,
+        "options": {}
+      },
+      "id": "d173fe98-9782-4a1a-a6b1-c9a32bb34c2f",
+      "name": "Build reminder text",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        720,
+        1312
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://whatsapp-api.example.com/api/meta/v19.0/YOUR_PHONE_NUMBER_ID/messages",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpBearerAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ messaging_product: 'whatsapp', to: $json.to, type: 'template', template: { name: 'tdpcs_appointment_reminder', language: { code: 'en' }, components: [{ type: 'body', parameters: [ { type: 'text', text: String($json.nameParam) }, { type: 'text', text: String($json.tokenParam) }, { type: 'text', text: String($json.dateParam) }, { type: 'text', text: String($json.slotParam) }, { type: 'text', text: String($json.reportParam) } ] }] } }) }}",
+        "options": {
+          "timeout": 15000
+        }
+      },
+      "id": "e87ecd68-68b2-42ce-b331-5ee89b61225f",
+      "name": "Send Reminder WA",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        960,
+        1312
+      ],
+      "credentials": {
+        "httpBearerAuth": {
+          "id": "YOUR_CREDENTIAL_ID",
+          "name": "Bearer Auth account Thrissur District Police Coop"
+        }
+      },
+      "continueOnFail": true
+    },
+    {
+      "parameters": {},
+      "id": "550fb650-ec8a-4cc7-a664-1bdc181de58e",
+      "name": "Error Alert Trigger",
+      "type": "n8n-nodes-base.errorTrigger",
+      "typeVersion": 1,
+      "position": [
+        208,
+        1600
+      ]
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "1",
+              "name": "alertText",
+              "value": "={{ \"🚨 TDPCS-Apt n8n error\\nWorkflow: \" + ($json.workflow?.name || \"unknown\") + \"\\nNode: \" + ($json.node?.name || \"-\") + \"\\nError: \" + ($json.error?.message || \"unknown\") }}",
+              "type": "string"
+            }
+          ]
+        },
+        "includeOtherFields": true,
+        "options": {}
+      },
+      "id": "b0ecbd3f-ed5c-43f4-969b-6a4240cd0470",
+      "name": "Format error alert",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        480,
+        1600
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://whatsapp-api.example.com/api/meta/v19.0/YOUR_PHONE_NUMBER_ID/messages",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpBearerAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ to: \"XXXXXXXXXXXX\", type: \"text\", text: { body: $json.alertText } }) }}",
+        "options": {
+          "timeout": 10000
+        }
+      },
+      "id": "48591ea7-926c-4b82-99be-df777035211a",
+      "name": "Send Error to Admin WA",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        720,
+        1600
+      ],
+      "credentials": {
+        "httpBearerAuth": {
+          "id": "YOUR_CREDENTIAL_ID",
+          "name": "Bearer Auth account Thrissur District Police Coop"
+        }
+      },
+      "continueOnFail": true
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "combinator": "and",
+          "conditions": [
+            {
+              "id": "ist18",
+              "leftValue": "={{ new Date(Date.now() + 19800000).getUTCHours() }}",
+              "operator": {
+                "operation": "equals",
+                "type": "number"
+              },
+              "rightValue": 18
+            }
+          ],
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          }
+        },
+        "options": {}
+      },
+      "id": "640d2465-bb42-4975-9bfc-d6724e163ae0",
+      "name": "Is 6 PM IST?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        352,
+        1184
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "combinator": "and",
+          "conditions": [
+            {
+              "id": "sentok",
+              "leftValue": "={{ !!($json.message && $json.message.queue_id) }}",
+              "operator": {
+                "operation": "equals",
+                "type": "boolean"
+              },
+              "rightValue": true
+            }
+          ],
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          }
+        },
+        "options": {}
+      },
+      "id": "fdf8eb58-9d09-42dc-a0c6-efd84e54a53e",
+      "name": "Sent OK?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        1200,
+        1312
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "update",
+        "tableId": "bookings",
+        "matchType": "allFilters",
+        "filters": {
+          "conditions": [
+            {
+              "keyName": "id",
+              "condition": "eq",
+              "keyValue": "={{ $('Build reminder text').item.json.id }}"
+            }
+          ]
+        },
+        "fieldsUi": {
+          "fieldValues": [
+            {
+              "fieldId": "reminder_sent",
+              "fieldValue": "true"
+            }
+          ]
+        }
+      },
+      "id": "ef3b1f6a-25e4-48ac-bb66-0893e950b65e",
+      "name": "Mark reminder_sent",
+      "type": "n8n-nodes-base.supabase",
+      "typeVersion": 1,
+      "position": [
+        1440,
+        1312
+      ],
+      "credentials": {
+        "supabaseApi": {
+          "id": "YOUR_CREDENTIAL_ID",
+          "name": "Supabase account TDPCS Booking"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const msg = $input.first().json;\nconst m = String(msg.text || '').match(/(?<!\\d)\\d{1,7}(?!\\d)/);\nconst pen = m && Number(m[0]) > 0 ? String(Number(m[0])) : '';\nreturn [{ json: { ...msg, pen } }];"
+      },
+      "id": "f093b233-beb2-4c40-bfb1-b1715189791f",
+      "name": "Extract PEN",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        608,
+        -160
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "combinator": "and",
+          "conditions": [
+            {
+              "id": "haspen",
+              "leftValue": "={{ $json.pen }}",
+              "operator": {
+                "operation": "notEmpty",
+                "singleValue": true,
+                "type": "string"
+              },
+              "rightValue": ""
+            }
+          ],
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          }
+        },
+        "options": {}
+      },
+      "id": "04feae55-0eb5-41a5-87d9-3e124b653cd4",
+      "name": "Has PEN?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        848,
+        -160
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://whatsapp-api.example.com/api/meta/v19.0/YOUR_PHONE_NUMBER_ID/messages",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpBearerAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ messaging_product: 'whatsapp', to: $json.from, type: 'text', text: { body: 'Welcome to Thrissur District Police Co-operative Society.\\n\\nPlease enter your PEN number to continue.' } }) }}",
+        "options": {
+          "timeout": 15000
+        }
+      },
+      "id": "a1e9b126-c9bc-469b-9e69-c3ccfa031255",
+      "name": "Ask PEN",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        1088,
+        -304
+      ],
+      "credentials": {
+        "httpBearerAuth": {
+          "id": "YOUR_CREDENTIAL_ID",
+          "name": "Bearer Auth account Thrissur District Police Coop"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "url": "https://docs.google.com/spreadsheets/d/e/YOUR_PUBLISHED_SHEET_ID/pub?output=csv",
+        "options": {
+          "response": {
+            "response": {
+              "responseFormat": "text"
+            }
+          },
+          "timeout": 15000
+        }
+      },
+      "id": "2f938519-a8e6-4704-a2ca-0a404cc00614",
+      "name": "Fetch Member Sheet",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        1088,
+        -48
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const base = $('Extract PEN').first().json;\nconst csv = String($input.first().json.data || '');\nfunction parse(line){const out=[];let cur='',q=false;for(let i=0;i<line.length;i++){const ch=line[i];if(ch==='\"'){if(q&&line[i+1]==='\"'){cur+='\"';i++;}else q=!q;}else if(ch===','&&!q){out.push(cur);cur='';}else cur+=ch;}out.push(cur);return out;}\nconst rows = csv.split(/\\r?\\n/).slice(1).filter(l=>l.trim()).map(parse);\nconst hit = rows.find(c => { const d = String(c[3]||'').replace(/\\D/g,''); return d && String(Number(d)) === base.pen; });\nreturn [{ json: { ...base, found: !!hit, memberName: hit ? String(hit[2]).trim() : '', memberNo: hit ? String(hit[1]).trim() : '' } }];"
+      },
+      "id": "2555475f-97f5-4d6d-afc5-3e38dca48ff3",
+      "name": "Match PEN",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,      "position": [
+        1328,
+        -48
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "combinator": "and",
+          "conditions": [
+            {
+              "id": "found",
+              "leftValue": "={{ $json.found }}",
+              "operator": {
+                "operation": "true",
+                "singleValue": true,
+                "type": "boolean"
+              },
+              "rightValue": ""
+            }
+          ],
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "loose",
+            "version": 2
+          }
+        },
+        "options": {}
+      },
+      "id": "82db7938-04cb-42bc-88d5-06a4b934e7aa",
+      "name": "PEN Found?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.3,
+      "position": [
+        1568,
+        -48
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://whatsapp-api.example.com/api/meta/v19.0/YOUR_PHONE_NUMBER_ID/messages",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpBearerAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ messaging_product: 'whatsapp', to: $json.from, type: 'text', text: { body: 'Sorry, this PEN number was not found in our member list. Please check and send your PEN number again.' } }) }}",
+        "options": {
+          "timeout": 15000
+        }
+      },
+      "id": "b0fd8284-6ed5-4bd0-9f0a-78e94c040354",
+      "name": "PEN Not Found",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        1808,
+        64
+      ],
+      "credentials": {
+        "httpBearerAuth": {
+          "id": "YOUR_CREDENTIAL_ID",
+          "name": "Bearer Auth account Thrissur District Police Coop"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://your-supabase-host.example.com/db/rest/v1/rpc/auto_generate_open_days",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "apikey",
+              "value": "YOUR_SUPABASE_ANON_KEY"
+            },
+            {
+              "name": "Authorization",
+              "value": "Bearer YOUR_SUPABASE_ANON_KEY"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ p_days_ahead: 60 }) }}",
+        "options": {
+          "timeout": 15000
+        }
+      },
+      "id": "auto-generate-calendar-node",
+      "name": "Auto-generate Calendar Days (Daily)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        720,
+        1040
+      ],
+      "continueOnFail": true
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://your-supabase-host.example.com/db/rest/v1/rpc/purge_old_records_4months",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "apikey",
+              "value": "YOUR_SUPABASE_ANON_KEY"
+            },
+            {
+              "name": "Authorization",
+              "value": "Bearer YOUR_SUPABASE_ANON_KEY"
+            },
+            {
+              "name": "Content-Type",
+              "value": "application/json"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "{}",
+        "options": {
+          "timeout": 15000
+        }
+      },
+      "id": "purge-4months-node",
+      "name": "Purge 4-Month Old Records (Daily)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1184,
+        1104
+      ],
+      "continueOnFail": true
+    },
+    {
+      "parameters": {
+        "jsCode": "const booking = $input.first().json.booking || {};\nconst adminNumbers = ['XXXXXXXXXXXX', 'XXXXXXXXXXXX'];\n\nconst productMap = {\n  1: 'Simple Loan',\n  2: 'Emergency Loan',\n  3: 'Education Loan',\n  4: 'Professional Edu. Loan',\n  5: 'Vehicle Loan',\n  6: 'Hire Purchase Loan',\n  7: 'Chitty Prized Withdrawal'\n};\n\nconst customerName = String(booking.customer_name || 'Member').trim() || 'Member';\nconst mobile = String(booking.mobile || '').replace(/\\D/g, '').trim() || '-';\nconst tokenNo = String(booking.token_no || '').trim() || '-';\nconst counter = String(booking.counter || '1').trim() || '1';\nconst day = String(booking.day || '').trim() || '-';\nconst slotStart = String(booking.slot_start || '').slice(11, 16);\nconst slotEnd = String(booking.slot_end || '').slice(11, 16);\nconst timeSlot = (slotStart && slotEnd) ? (slotStart + ' - ' + slotEnd) : 'Standard Slot';\n\nconst pids = Array.isArray(booking.product_ids) ? booking.product_ids.map(Number) : [];\nconst serviceType = pids.length > 0 \n  ? pids.map(id => productMap[id] || ('Service #' + id)).join(', ') \n  : 'General Service';\n\nreturn adminNumbers.map(adminPhone => ({\n  json: {\n    to: adminPhone,\n    payload: {\n      to: adminPhone,\n      recipient_type: 'individual',\n      type: 'template',\n      template: {\n        language: {\n          policy: 'deterministic',\n          code: 'en'\n        },\n        name: 'member_booking_notification',\n        components: [\n          {\n            type: 'body',\n            parameters: [\n              { type: 'text', text: customerName },\n              { type: 'text', text: mobile },\n              { type: 'text', text: tokenNo },\n              { type: 'text', text: counter },\n              { type: 'text', text: day },\n              { type: 'text', text: timeSlot },\n              { type: 'text', text: serviceType }\n            ]\n          }\n        ]\n      }\n    }\n  }\n}));"
+      },
+      "id": "c7b3d109-2b11-471a-8e4a-00b8c1223701",
+      "name": "Build Admin Booking Template",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1232,
+        384
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://whatsapp-api.example.com/api/meta/v19.0/YOUR_PHONE_NUMBER_ID/messages",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpBearerAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.payload) }}",
+        "options": {
+          "timeout": 15000
+        }
+      },
+      "id": "d8f4e21a-4c22-482a-9f5b-11c9d2334801",
+      "name": "Send Admin Booking Template (WAAU)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.4,
+      "position": [
+        1472,
+        384
+      ],
+      "credentials": {
+        "httpBearerAuth": {
+          "id": "YOUR_CREDENTIAL_ID",
+          "name": "Bearer Auth account Thrissur District Police Coop"
+        }
+      },
+      "continueOnFail": true
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "WhatsApp Entry (WAAU)": {
+      "main": [
+        [
+          {
+            "node": "Parse WA Message",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Create booking_links row": {
+      "main": [
+        [
+          {
+            "node": "Build Link Message",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Link Message": {
+      "main": [
+        [
+          {
+            "node": "Send WA Link (WAAU/HTTP)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Booking Events (Supabase)": {
+      "main": [
+        [
+          {
+            "node": "Parse Booking Event",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse Booking Event": {
+      "main": [
+        [
+          {
+            "node": "Route by Event",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Route by Event": {
+      "main": [
+        [
+          {
+            "node": "Msgs: booked",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Msgs: rescheduled",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Msgs: cancelled",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Msgs: time_changed",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Msgs: no_show",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Msgs: booked": {
+      "main": [
+        [
+          {
+            "node": "Send Customer WA",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Build Admin Booking Template",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Msgs: rescheduled": {
+      "main": [
+        [
+          {
+            "node": "Send Customer WA",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Send Branch WA",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Msgs: cancelled": {
+      "main": [
+        [
+          {
+            "node": "Send Customer WA",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Send Branch WA",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Msgs: time_changed": {
+      "main": [
+        [
+          {
+            "node": "Send Customer WA",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Send Branch WA",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Msgs: no_show": {
+      "main": [
+        [
+          {
+            "node": "Send Customer WA",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Send Branch WA",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Cleanup Schedule (Daily 02:00 IST)": {
+      "main": [
+        [
+          {
+            "node": "Delete expired booking_links",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "Auto-generate Calendar Days (Daily)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fetch upcoming booked": {
+      "main": [
+        [
+          {
+            "node": "Build reminder text",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build reminder text": {
+      "main": [
+        [
+          {
+            "node": "Send Reminder WA",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Error Alert Trigger": {
+      "main": [
+        [
+          {
+            "node": "Format error alert",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Format error alert": {
+      "main": [
+        [
+          {
+            "node": "Send Error to Admin WA",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Is 6 PM IST?": {
+      "main": [
+        [
+          {
+            "node": "Fetch upcoming booked",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Send Reminder WA": {
+      "main": [
+        [
+          {
+            "node": "Sent OK?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Sent OK?": {
+      "main": [
+        [
+          {
+            "node": "Mark reminder_sent",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Reminders Schedule (Hourly, runs at 6 PM IST)": {
+      "main": [
+        [
+          {
+            "node": "Is 6 PM IST?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse WA Message": {
+      "main": [
+        [
+          {
+            "node": "Extract PEN",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Extract PEN": {
+      "main": [
+        [
+          {
+            "node": "Has PEN?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Has PEN?": {
+      "main": [
+        [
+          {
+            "node": "Fetch Member Sheet",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Ask PEN",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Fetch Member Sheet": {
+      "main": [
+        [
+          {
+            "node": "Match PEN",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Match PEN": {
+      "main": [
+        [
+          {
+            "node": "PEN Found?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "PEN Found?": {
+      "main": [
+        [
+          {
+            "node": "Create booking_links row",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "PEN Not Found",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Auto-generate Calendar Days (Daily)": {
+      "main": [
+        [
+          {
+            "node": "Purge 4-Month Old Records (Daily)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Admin Booking Template": {
+      "main": [
+        [
+          {
+            "node": "Send Admin Booking Template (WAAU)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "availableInMCP": true,
+    "timezone": "Asia/Kolkata"
+  },
+  "versionId": "44d23536-6902-51e5-a1cc-0a5f05bcc54a",
+  "meta": {
+    "aiBuilderAssisted": true,
+    "builderVariant": "mcp",
+    "instanceId": "YOUR_INSTANCE_ID"
+  },
+  "nodeGroups": [],
+  "id": "YOUR_WORKFLOW_ID",
+  "tags": []
+}
