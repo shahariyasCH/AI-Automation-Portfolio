@@ -1,0 +1,725 @@
+{
+  "name": "My workflow 12",
+  "nodes": [
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "ads-analysis",
+        "responseMode": "responseNode",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [
+        2288,
+        240
+      ],
+      "id": "6cb5525e-c827-47a5-823a-67711f7adaae",
+      "name": "waau_webhook",
+      "webhookId": "3e2b6888-ff0e-5ace-b5c0-8f11f1994081"
+    },
+    {
+      "parameters": {
+        "jsCode": "// Parse incoming WAAU payload and decide what to do\nconst body = $input.first().json.body;\nconst phone = body.phone || '';\nconst name = body.name || '';\nconst message = (body.message || '').trim();\n\n// Trigger keyword: message must start with 'analyze' (case-insensitive)\nconst isTrigger = /^analyze/i.test(message);\n\n// Expect exact format:\n// analyze\n// website: https://example.com\n// ads: https://www.facebook.com/ads/library/?...\nconst websiteMatch = message.match(/website:\\s*(\\S+)/i);\nconst adsMatch = message.match(/ads:\\s*(\\S+)/i);\n\nconst websiteUrl = websiteMatch ? websiteMatch[1] : null;\nconst adsUrl = adsMatch ? adsMatch[1] : null;\n\nlet action;\nif (isTrigger && websiteUrl && adsUrl) {\n  action = 'run';\n} else if (isTrigger) {\n  action = 'instruct';\n} else {\n  action = 'ignore';\n}\n\nreturn [{\n  json: {\n    phone,\n    name,\n    message,\n    websiteUrl,\n    adsUrl,\n    action\n  }\n}];"
+      },
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2512,
+        240
+      ],
+      "id": "acc2c09e-61b4-495e-af07-7deab963d10d",
+      "name": "parse_trigger"
+    },
+    {
+      "parameters": {
+        "rules": {
+          "values": [
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.action }}",
+                    "rightValue": "run",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              }
+            },
+            {
+              "conditions": {
+                "options": {
+                  "caseSensitive": true,
+                  "leftValue": "",
+                  "typeValidation": "strict",
+                  "version": 2
+                },
+                "conditions": [
+                  {
+                    "leftValue": "={{ $json.action }}",
+                    "rightValue": "instruct",
+                    "operator": {
+                      "type": "string",
+                      "operation": "equals"
+                    }
+                  }
+                ],
+                "combinator": "and"
+              }
+            }
+          ]
+        },
+        "options": {
+          "fallbackOutput": "extra"
+        }
+      },
+      "type": "n8n-nodes-base.switch",
+      "typeVersion": 3.2,
+      "position": [
+        2736,
+        240
+      ],
+      "id": "f488772c-a643-4893-aa91-77dc3215e0b5",
+      "name": "route_action"
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "a1",
+              "name": "reply",
+              "value": "Got it! Analyzing this competitor's ads now — this usually takes 1-2 minutes. I'll send the full report shortly.",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        2960,
+        48
+      ],
+      "id": "674343f5-f87c-412f-877a-6e87dd2ffe8e",
+      "name": "build_ack_reply"
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ reply: $json.reply }) }}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        3184,
+        48
+      ],
+      "id": "9fa742b2-59f9-477f-8e56-f7456c6094b5",
+      "name": "respond_ack"
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "b1",
+              "name": "reply",
+              "value": "=To run a competitor ad audit, send me a message in this exact format:\n\nanalyze\nwebsite: https://yourwebsite.com\nads: https://www.facebook.com/ads/library/?...\n\n(Copy this, then swap in your links)",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        2960,
+        240
+      ],
+      "id": "3b5da83c-6b8e-432d-8111-8777096b2295",
+      "name": "build_instruction_reply"
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ reply: $json.reply }) }}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        3184,
+        240
+      ],
+      "id": "727eed0a-92b5-456d-ae54-80105145d7c9",
+      "name": "respond_instruct"
+    },
+    {
+      "parameters": {
+        "respondWith": "json",
+        "responseBody": "={{ JSON.stringify({ reply: \"Hi! Send 'analyze' to start a competitor ad audit, or type 'help' to see the format.\" }) }}",
+        "options": {}
+      },
+      "type": "n8n-nodes-base.respondToWebhook",
+      "typeVersion": 1.5,
+      "position": [
+        3184,
+        432
+      ],
+      "id": "2ca892b2-d18a-4af1-b492-0bde4ff9b2dc",
+      "name": "respond_ignore"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://api.firecrawl.dev/v2/scrape",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={\n  \"url\": \"{{ $('parse_trigger').item.json.websiteUrl }}\",\n  \"formats\": [\"branding\", \"markdown\"]\n}",
+        "options": {
+          "response": {
+            "response": {
+              "responseFormat": "json"
+            }
+          }
+        }
+      },
+      "id": "acc125f2-6653-438d-a4df-0c0b90ed8faf",
+      "name": "scrape_brand_website",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        3408,
+        48
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "YOUR_CREDENTIAL_ID",
+          "name": "Firecrawl ad analysis"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "Run actor and get dataset",
+        "actorId": {
+          "__rl": true,
+          "value": "JJghSZmShuco4j9gJ",
+          "mode": "list",
+          "cachedResultName": "Facebook Ads Library Scraper (apify/facebook-ads-scraper)"
+        },
+        "customBody": "={\n  \"includeAboutPage\": false,\n  \"isDetailsPerAd\": false,\n  \"onlyTotal\": false,\n  \"resultsLimit\": 20,\n  \"startUrls\": [ { \"url\": \"{{ $('parse_trigger').item.json.adsUrl }}\" } ]\n}"
+      },
+      "id": "f6618a54-87e2-48e4-b6ab-eb80fd2823c6",
+      "name": "scrape_meta_ads_library",
+      "type": "@apify/n8n-nodes-apify.apify",
+      "typeVersion": 1,
+      "position": [
+        3632,
+        48
+      ],
+      "credentials": {
+        "apifyApi": {
+          "id": "YOUR_CREDENTIAL_ID",
+          "name": "Apify account - Meta ads"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// Extract primary media URL + type from each scraped ad (same logic proven in the original workflow)\nconst items = $input.all();\nconst results = [];\n\nfor (const item of items) {\n  const ad = item.json;\n  const snapshot = ad.snapshot || {};\n  const displayFormat = (snapshot.displayFormat || '').toUpperCase();\n\n  let primaryMediaUrl = null;\n  let mediaType = null;\n\n  if (displayFormat === 'VIDEO') {\n    const video = (snapshot.videos || [])[0];\n    if (video) { primaryMediaUrl = video.videoHdUrl || video.videoSdUrl || null; mediaType = 'video'; }\n  } else if (displayFormat === 'CAROUSEL' || displayFormat === 'DCO') {\n    const card = (snapshot.cards || [])[0];\n    if (card) { primaryMediaUrl = card.originalImageUrl || card.resizedImageUrl || null; mediaType = 'image'; }\n  } else {\n    // Fallback: many formats (like DPA) store media in cards, not images\n    const card = (snapshot.cards || [])[0];\n    const image = (snapshot.images || [])[0];\n    const video = (snapshot.videos || [])[0];\n\n    if (card && (card.originalImageUrl || card.resizedImageUrl)) {\n      primaryMediaUrl = card.originalImageUrl || card.resizedImageUrl;\n      mediaType = 'image';\n    } else if (image && (image.originalImageUrl || image.resizedImageUrl)) {\n      primaryMediaUrl = image.originalImageUrl || image.resizedImageUrl;\n      mediaType = 'image';\n    } else if (video && (video.videoHdUrl || video.videoSdUrl)) {\n      primaryMediaUrl = video.videoHdUrl || video.videoSdUrl;\n      mediaType = 'video';\n    }\n  }\n\n  if (primaryMediaUrl) {\n    results.push({ json: { ...ad, primaryMediaUrl, mediaType, displayFormat } });\n  }\n}\n\nreturn results;"
+      },
+      "id": "52163563-a068-4963-9850-5f9204670a5a",
+      "name": "extract_primary_media",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3856,
+        48
+      ]
+    },
+    {
+      "parameters": {
+        "url": "={{ $json.primaryMediaUrl }}",
+        "options": {
+          "redirect": {
+            "redirect": {}
+          },
+          "response": {
+            "response": {
+              "responseFormat": "file"
+            }
+          }
+        }
+      },
+      "id": "7fbc5d80-5df8-4abe-b258-0ea9dfa0d5fb",
+      "name": "download_media_file",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        4080,
+        48
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Aggregate + dedupe media, base64-encode for Gemini input\nconst items = $input.all();\nconst mediaList = [];\nconst seen = new Set();\n\nfor (let i = 0; i < items.length; i++) {\n  const bin = items[i].binary?.data;\n  const ad = $('extract_primary_media').all()[i]?.json;\n  if (!bin) continue;\n\n  const buffer = await this.helpers.getBinaryDataBuffer(i, 'data');\n  const base64 = buffer.toString('base64');\n\n  // Use a cheap fingerprint (length + first/last chunk) instead of a crypto hash,\n  // since we only need to dedupe identical images, not cryptographic security\n  const fingerprint = `${base64.length}:${base64.slice(0, 32)}:${base64.slice(-32)}`;\n\n  if (!seen.has(fingerprint)) {\n    seen.add(fingerprint);\n    mediaList.push({\n      mimeType: ad?.mediaType === 'video' ? 'video/mp4' : 'image/jpeg',\n      base64\n    });\n  }\n}\n\nreturn [{ json: { mediaList, totalItems: mediaList.length } }];"
+      },
+      "id": "e19a279d-6ac7-476c-9599-5d2eb2969ade",
+      "name": "aggregate_media",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        4304,
+        48
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Build the Gemini creative-audit prompt — plain voice, per-ad callouts, real observations\nconst brand = $('scrape_brand_website').item.json.data;\nconst ads = $('extract_primary_media').all().map(item => item.json);\n\nconst adCopyBlock = ads.map((ad, i) => {\n  const s = ad.snapshot || {};\n  const card = (s.cards || [])[0] || {};\n  const title = card.title || s.title || '';\n  const body = (s.body && s.body.text) || card.body || '';\n  const cta = card.ctaText || s.ctaText || '';\n  const linkDesc = card.linkDescription || '';\n  return `Ad ${i + 1} (format: ${ad.displayFormat}):\\n  Headline/Title: ${title}\\n  Body copy: ${body}\\n  CTA: ${cta}\\n  Link description: ${linkDesc}`;\n}).join('\\n\\n');\n\nconst prompt = `You're a smart, experienced ads person reviewing a competitor's Meta ad account for a friend who runs an agency. You are NOT a corporate consultant. Write like you talk — short sentences, plain words, no buzzwords, no filler phrases like \"cohesive brand storytelling\" or \"emotional resonance.\" If something looks lazy, say it's lazy. If something's smart, say why. Be specific, be blunt, be useful.\n\nBAD examples of what NOT to write:\n✗ \"The creative fails to leverage emotional resonance with the target demographic.\"\n✗ \"There is a lack of cohesive brand storytelling across the asset mix.\"\n✗ \"Messaging is largely transactional in nature.\"\n\nGOOD examples of what to write instead:\n✓ \"Every single ad says 'Free delivery, easy returns.' Reads like a boilerplate footer, not a hook.\"\n✓ \"They're leaning entirely on product catalog ads. No video, no lifestyle, no athletes. For Nike specifically, that's weird — their brand is emotion, not price tags.\"\n✓ \"The APP10 discount is buried on ad 8. Should be the headline, not an afterthought.\"\n\nBRAND CONTEXT\nWebsite: ${brand.metadata.sourceURL}\nDescription: ${brand.metadata.description}\nBrand tone: ${brand.branding?.personality?.tone || 'n/a'}\nTarget audience: ${brand.branding?.personality?.targetAudience || 'n/a'}\n\nAD COPY FOR EACH CREATIVE (read carefully — do not claim messaging is absent if it appears below)\n${adCopyBlock}\n\nThe images attached correspond to these ads in the same order.\n\nProduce a structured JSON audit with these exact keys:\n{\n  \"executive_overview\": string (2-3 short sentences, plain English, what's the headline takeaway),\n  \"creative_mix\": string (what formats they're running, what's missing, be specific),\n  \"visual_assessment\": string (what the images actually look like, what works, what doesn't — reference specific products by name),\n  \"messaging_breakdown\": string (what the copy is doing, what's repetitive, what stands out),\n  \"strengths\": string (2-4 things they're doing right, specific),\n  \"weaknesses\": string (2-4 things that need fixing, specific),\n  \"per_ad_observations\": [\n    { \"ad_number\": number (1-indexed, matches the ads above), \"observation\": string (one sharp sentence about this specific ad — what's notable, what's off, or what's smart) }\n  ] (pick the 5-8 most interesting or telling ads. Don't cover all 20 — just the ones worth pointing at),\n  \"priority_actions\": [ { \"action\": string, \"why\": string, \"priority\": string (High/Medium/Low) } ] (3-5 actions)\n}\n\nRules:\n- Every observation must be grounded in what you can actually see or read in the ads above. No made-up claims.\n- Reference products/ads by name or number.\n- Write for someone smart who doesn't have time for fluff.\n- Return ONLY valid JSON. No markdown fences, no preamble.`;\n\nreturn [{ json: { prompt } }];"
+      },
+      "id": "e443b028-5186-4a32-99c6-28edb36f12fd",
+      "name": "build_gemini_prompt",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        4528,
+        48
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.1-flash-lite:generateContent",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "googlePalmApi",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ contents: [{ parts: [...$('aggregate_media').first().json.mediaList.map(m => ({ inline_data: { mime_type: m.mimeType, data: m.base64 } })), { text: $json.prompt }] }], generationConfig: { temperature: 0.5, maxOutputTokens: 8192, responseMimeType: 'application/json' } }) }}",
+        "options": {}
+      },
+      "id": "b5832f36-21de-4ef5-a100-c5ae915f2dc2",
+      "name": "analyze_meta_ads",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        4752,
+        48
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "YOUR_CREDENTIAL_ID",
+          "name": "Firecrawl ad analysis"
+        },
+        "googlePalmApi": {
+          "id": "YOUR_CREDENTIAL_ID",
+          "name": "Google Gemini(PaLM) Api - meta ads"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// Parse Gemini's JSON response into a clean object for the pptx builder\nconst raw = $json.candidates[0].content.parts[0].text;\nlet audit;\ntry {\n  audit = JSON.parse(raw);\n} catch (e) {\n  audit = { executive_overview: raw };\n}\nreturn [{ json: { audit } }];"
+      },
+      "id": "e665e5a9-5d1a-4ab4-a3e1-8831a39aa57c",
+      "name": "parse_audit_json",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        4976,
+        48
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://slides.googleapis.com/v1/presentations",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "googleSlidesOAuth2Api",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ title: `Competitor Ad Audit - ${$('parse_trigger').item.json.websiteUrl.replace(/^https?:\\/\\//, '')} - ${new Date().toISOString().slice(0,10)}` }) }}",
+        "options": {}
+      },
+      "id": "484d3e9c-9e55-4868-9fc0-1d7bb39a4ae5",
+      "name": "create_presentation",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        5200,
+        48
+      ],
+      "credentials": {
+        "googleSlidesOAuth2Api": {
+          "id": "YOUR_CREDENTIAL_ID",
+          "name": "Google Slides account - Meta ad - Saheen"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// Build the batchUpdate requests array for Google Slides API.\n// Now includes: analysis section slides + per-ad breakdown slides (image left, observation right) + final gallery grid.\nconst audit = $('parse_audit_json').item.json.audit;\nconst ads = $('extract_primary_media').all().map(item => item.json);\nconst titleSlideId = $json.slides[0].objectId;\n\nconst requests = [];\nlet slideCounter = 0;\n\nfunction addShape(pageId, shapeId, text, x, y, w, h, fontSize, bold) {\n  requests.push({\n    createShape: {\n      objectId: shapeId,\n      shapeType: 'TEXT_BOX',\n      elementProperties: {\n        pageObjectId: pageId,\n        size: { width: { magnitude: w, unit: 'PT' }, height: { magnitude: h, unit: 'PT' } },\n        transform: { scaleX: 1, scaleY: 1, translateX: x, translateY: y, unit: 'PT' }\n      }\n    }\n  });\n  requests.push({ insertText: { objectId: shapeId, insertionIndex: 0, text: String(text || '') } });\n  if (bold || fontSize) {\n    requests.push({\n      updateTextStyle: {\n        objectId: shapeId,\n        style: { fontSize: { magnitude: fontSize || 14, unit: 'PT' }, bold: !!bold },\n        fields: 'fontSize,bold',\n        textRange: { type: 'ALL' }\n      }\n    });\n  }\n}\n\nfunction addImage(pageId, imageId, url, x, y, w, h) {\n  requests.push({\n    createImage: {\n      objectId: imageId,\n      url: url,\n      elementProperties: {\n        pageObjectId: pageId,\n        size: { width: { magnitude: w, unit: 'PT' }, height: { magnitude: h, unit: 'PT' } },\n        transform: { scaleX: 1, scaleY: 1, translateX: x, translateY: y, unit: 'PT' }\n      }\n    }\n  });\n}\n\n// Title slide\naddShape(titleSlideId, 'title_text', 'Competitor Ad Creative Audit', 40, 140, 640, 80, 32, true);\n\nfunction addSectionSlide(title, body) {\n  slideCounter++;\n  const slideId = 'slide_' + slideCounter;\n  requests.push({ createSlide: { objectId: slideId, insertionIndex: slideCounter, slideLayoutReference: { predefinedLayout: 'BLANK' } } });\n  addShape(slideId, slideId + '_title', title, 40, 20, 640, 40, 22, true);\n  addShape(slideId, slideId + '_body', body, 40, 70, 640, 300, 13, false);\n}\n\naddSectionSlide('Executive Overview', audit.executive_overview);\naddSectionSlide('Creative Mix & Format', audit.creative_mix);\naddSectionSlide('Visual & Design Assessment', audit.visual_assessment);\naddSectionSlide('Messaging & Copy Breakdown', audit.messaging_breakdown);\naddSectionSlide('Strengths', audit.strengths);\naddSectionSlide('Weaknesses & Gaps', audit.weaknesses);\n\n// Priority action plan table\nif (Array.isArray(audit.priority_actions) && audit.priority_actions.length) {\n  slideCounter++;\n  const slideId = 'slide_' + slideCounter;\n  const tableId = 'table_' + slideCounter;\n  const rows = audit.priority_actions.length + 1;\n  requests.push({ createSlide: { objectId: slideId, insertionIndex: slideCounter, slideLayoutReference: { predefinedLayout: 'BLANK' } } });\n  addShape(slideId, slideId + '_title', 'Priority Action Plan', 40, 20, 640, 40, 22, true);\n  requests.push({\n    createTable: {\n      objectId: tableId,\n      elementProperties: {\n        pageObjectId: slideId,\n        size: { width: { magnitude: 640, unit: 'PT' }, height: { magnitude: 280, unit: 'PT' } },\n        transform: { scaleX: 1, scaleY: 1, translateX: 40, translateY: 80, unit: 'PT' }\n      },\n      rows: rows,\n      columns: 3\n    }\n  });\n  const header = ['Action', 'Why it matters', 'Priority'];\n  header.forEach((h, colIdx) => {\n    requests.push({ insertText: { objectId: tableId, cellLocation: { rowIndex: 0, columnIndex: colIdx }, insertionIndex: 0, text: h } });\n  });\n  audit.priority_actions.forEach((a, rIdx) => {\n    const cells = [a.action, a.why, a.priority];\n    cells.forEach((val, colIdx) => {\n      requests.push({ insertText: { objectId: tableId, cellLocation: { rowIndex: rIdx + 1, columnIndex: colIdx }, insertionIndex: 0, text: String(val || '') } });\n    });\n  });\n}\n\n// Per-ad breakdown slides (image left, observation right)\nif (Array.isArray(audit.per_ad_observations) && audit.per_ad_observations.length) {\n  slideCounter++;\n  const dividerId = 'slide_' + slideCounter;\n  requests.push({ createSlide: { objectId: dividerId, insertionIndex: slideCounter, slideLayoutReference: { predefinedLayout: 'BLANK' } } });\n  addShape(dividerId, dividerId + '_title', 'Notable Ads', 40, 140, 640, 80, 32, true);\n  addShape(dividerId, dividerId + '_sub', 'A closer look at the ads worth pointing at.', 40, 220, 640, 40, 14, false);\n\n  audit.per_ad_observations.forEach((obs, idx) => {\n    const ad = ads[obs.ad_number - 1];\n    if (!ad || !ad.primaryMediaUrl || ad.mediaType !== 'image') return;\n    slideCounter++;\n    const slideId = 'ad_slide_' + slideCounter;\n    const imgId = 'ad_img_' + slideCounter;\n    requests.push({ createSlide: { objectId: slideId, insertionIndex: slideCounter, slideLayoutReference: { predefinedLayout: 'BLANK' } } });\n    addShape(slideId, slideId + '_title', `Ad ${obs.ad_number}`, 40, 20, 640, 30, 18, true);\n    addImage(slideId, imgId, ad.primaryMediaUrl, 40, 60, 300, 300);\n    addShape(slideId, slideId + '_obs', obs.observation || '', 360, 60, 320, 300, 14, false);\n  });\n}\n\n// Full gallery grid\nconst imageAds = ads.filter(a => a.primaryMediaUrl && a.mediaType === 'image');\nif (imageAds.length) {\n  const COLS = 5;\n  const CELL_W = 128;\n  const CELL_H = 90;\n  const START_X = 40;\n  const START_Y = 80;\n  const PER_SLIDE = COLS * 4;\n\n  for (let s = 0; s < Math.ceil(imageAds.length / PER_SLIDE); s++) {\n    slideCounter++;\n    const slideId = 'gallery_' + slideCounter;\n    requests.push({ createSlide: { objectId: slideId, insertionIndex: slideCounter, slideLayoutReference: { predefinedLayout: 'BLANK' } } });\n    addShape(slideId, slideId + '_title', s === 0 ? 'All Scraped Ads' : `All Scraped Ads (cont'd)`, 40, 20, 640, 40, 22, true);\n\n    const chunk = imageAds.slice(s * PER_SLIDE, (s + 1) * PER_SLIDE);\n    chunk.forEach((ad, i) => {\n      const col = i % COLS;\n      const row = Math.floor(i / COLS);\n      const x = START_X + col * (CELL_W + 8);\n      const y = START_Y + row * (CELL_H + 8);\n      addImage(slideId, `gal_${slideCounter}_${i}`, ad.primaryMediaUrl, x, y, CELL_W, CELL_H);\n    });\n  }\n}\n\nreturn [{ json: { presentationId: $json.presentationId, requests } }];"
+      },
+      "id": "e61a1eba-4435-4acc-983c-4950dbbc1968",
+      "name": "build_slides_requests",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        5424,
+        48
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=https://slides.googleapis.com/v1/presentations/{{ $json.presentationId }}:batchUpdate",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "googleSlidesOAuth2Api",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ requests: $json.requests }) }}",
+        "options": {}
+      },
+      "id": "b7a2aa24-8492-4547-9988-476feb0f734c",
+      "name": "batch_update_slides",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        5648,
+        48
+      ],
+      "credentials": {
+        "googleSlidesOAuth2Api": {
+          "id": "YOUR_CREDENTIAL_ID",
+          "name": "Google Slides account - Meta ad - Saheen"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "operation": "share",
+        "fileId": {
+          "__rl": true,
+          "value": "={{ $('build_slides_requests').item.json.presentationId }}",
+          "mode": "id"
+        },
+        "permissionsUi": {
+          "permissionsValues": {
+            "role": "reader",
+            "type": "anyone"
+          }
+        },
+        "options": {}
+      },
+      "id": "e050df02-2813-4a9b-9903-7f669283175c",
+      "name": "share_drive_file",
+      "type": "n8n-nodes-base.googleDrive",
+      "typeVersion": 3,
+      "position": [
+        5872,
+        48
+      ],
+      "credentials": {
+        "googleDriveOAuth2Api": {
+          "id": "YOUR_CREDENTIAL_ID",
+          "name": "Google Drive account - Saheen"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "// Direct .pptx export link for a Google Slides presentation (works once sharing is set to \"anyone with link\")\nconst presentationId = $('build_slides_requests').item.json.presentationId;\nconst directUrl = `https://docs.google.com/presentation/d/${presentationId}/export/pptx`;\nreturn [{ json: { directUrl } }];"
+      },
+      "id": "c0c80815-566c-45da-9a64-120c5bf383d1",
+      "name": "build_direct_link",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        6096,
+        48
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://whatsapp-api.example.com/api/meta/v19.0/YOUR_PHONE_NUMBER_ID/messages",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ messaging_product: 'whatsapp', to: $('parse_trigger').item.json.phone, type: 'document', document: { link: $json.directUrl, filename: 'Competitor_Ad_Analysis.pptx' } }) }}",
+        "options": {}
+      },
+      "id": "8573b568-cb0f-4864-a596-205e7e1b6dd4",
+      "name": "send_result_whatsapp",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        6320,
+        48
+      ],
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "YOUR_CREDENTIAL_ID",
+          "name": "Header Auth - whatsapp meta analysis"
+        }
+      }
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "waau_webhook": {
+      "main": [
+        [
+          {
+            "node": "parse_trigger",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "parse_trigger": {
+      "main": [
+        [
+          {
+            "node": "route_action",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "route_action": {
+      "main": [
+        [
+          {
+            "node": "build_ack_reply",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "build_instruction_reply",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "respond_ignore",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "build_ack_reply": {
+      "main": [
+        [
+          {
+            "node": "respond_ack",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "build_instruction_reply": {
+      "main": [
+        [
+          {
+            "node": "respond_instruct",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "respond_ack": {
+      "main": [
+        [
+          {
+            "node": "scrape_brand_website",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "scrape_brand_website": {
+      "main": [
+        [
+          {
+            "node": "scrape_meta_ads_library",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "scrape_meta_ads_library": {
+      "main": [
+        [
+          {
+            "node": "extract_primary_media",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "extract_primary_media": {
+      "main": [
+        [
+          {
+            "node": "download_media_file",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "download_media_file": {
+      "main": [
+        [
+          {
+            "node": "aggregate_media",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "aggregate_media": {
+      "main": [
+        [
+          {
+            "node": "build_gemini_prompt",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "build_gemini_prompt": {
+      "main": [
+        [
+          {
+            "node": "analyze_meta_ads",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "analyze_meta_ads": {
+      "main": [
+        [
+          {
+            "node": "parse_audit_json",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "parse_audit_json": {
+      "main": [
+        [
+          {
+            "node": "create_presentation",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "create_presentation": {
+      "main": [
+        [
+          {
+            "node": "build_slides_requests",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "build_slides_requests": {
+      "main": [
+        [
+          {
+            "node": "batch_update_slides",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "batch_update_slides": {
+      "main": [
+        [
+          {
+            "node": "share_drive_file",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "share_drive_file": {
+      "main": [
+        [
+          {
+            "node": "build_direct_link",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "build_direct_link": {
+      "main": [
+        [
+          {
+            "node": "send_result_whatsapp",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "availableInMCP": false
+  },
+  "versionId": "03c3dbae-2f6d-56df-a4d6-71ac568a2e56",
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "YOUR_INSTANCE_ID"
+  },
+  "nodeGroups": [],
+  "id": "YOUR_WORKFLOW_ID",
+  "tags": []
+}
